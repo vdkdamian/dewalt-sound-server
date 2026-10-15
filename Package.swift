@@ -6,27 +6,15 @@ import PackageDescription
 let package = Package(
     name: "dewalt-sound-server",
     products: [
-        // Products define the executables and libraries a package produces, making them visible to other packages.
-        .library(
-            name: "dewalt-sound-server",
-            targets: ["dewalt_sound_server"]
-        ),
+        .library(name: "DewaltSoundServer", targets: ["DewaltSoundServer"]),
     ],
     targets: [
-        // Targets are the basic building blocks of a package, defining a module or a test suite.
-        // Targets can depend on other targets in this package and products from dependencies.
         .target(
-            name: "dewalt_sound_server",
-            swiftSettings: [
-                .enableUpcomingFeature("ApproachableConcurrency"),
-            ],
+            name: "DewaltSoundServer"
         ),
         .testTarget(
-            name: "dewalt_sound_serverTests",
-            dependencies: ["dewalt_sound_server"],
-            swiftSettings: [
-                .enableUpcomingFeature("ApproachableConcurrency"),
-            ],
+            name: "DewaltSoundServerTests",
+            dependencies: ["DewaltSoundServer"]
         ),
     ]
 )
