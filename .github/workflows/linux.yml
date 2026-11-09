@@ -1,0 +1,44 @@
+name: Linux
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: dewalt-sound-server
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            architecture: x86_64
+          - runner: ubuntu-24.04-arm
+            architecture: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out server
+        uses: actions/checkout@v4
+        with:
+          path: dewalt-sound-server
+      - name: Check out local package dependency
+        uses: actions/checkout@v4
+        with:
+          repository: vdkdamian/dewalt-sound-kit
+          path: dewalt-sound-kit
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: "6.4"
+      - name: Verify native Swift toolchain
+        run: |
+          test "$(uname -m)" = "${{ matrix.architecture }}"
+          swift --version
+          swift -print-target-info
+      - name: Build tests
+        run: swift build --build-tests
+      - name: Run tests without rebuilding
+        run: swift test --skip-build
