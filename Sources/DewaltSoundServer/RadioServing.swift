@@ -14,6 +14,7 @@ public protocol RadioServing: Sendable {
     func submitAuthorizationCode(_ code: String) async throws
     func requestCurrentState() async throws
     func setVolume(_ volume: Int) async throws
+    func setPower(_ isOn: Bool) async throws
     func setSource(_ source: String) async throws
     func setEqualizer(bass: Int, middle: Int, treble: Int) async throws
     func tuneFM(to frequencyHundredthsMHz: Int) async throws
@@ -26,6 +27,8 @@ public protocol RadioServing: Sendable {
 
 public enum RadioServiceError: Error, LocalizedError, Equatable {
     case released
+    case busy
+    case noConfiguredRadio
     case invalidSource(String)
     case invalidReleaseDuration
     case shuttingDown
@@ -33,6 +36,8 @@ public enum RadioServiceError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .released: "The server has released the Bluetooth connection. Request reconnection first."
+        case .busy: "Another radio operation is in progress."
+        case .noConfiguredRadio: "Discover and authorize a radio before requesting reconnection."
         case let .invalidSource(source): "Unsupported radio source: \(source)."
         case .invalidReleaseDuration: "Release duration must be between 1 and 86400 seconds."
         case .shuttingDown: "The radio service is shutting down."

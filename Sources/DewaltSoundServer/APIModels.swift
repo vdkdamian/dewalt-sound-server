@@ -103,6 +103,7 @@ public struct CommandResponse: Content, Equatable {
 public struct ConnectRequest: Content, Equatable { public let radioID: UUID }
 public struct AuthorizationRequest: Content, Equatable { public let code: String }
 public struct VolumeRequest: Content, Equatable { public let volume: Int }
+public struct PowerRequest: Content, Equatable { public let isOn: Bool }
 public struct SourceRequest: Content, Equatable { public let source: String }
 public struct EqualizerRequest: Content, Equatable {
     public let bass: Int

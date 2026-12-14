@@ -1,7 +1,8 @@
 import DeWaltSoundKit
 import Foundation
 
-public actor RadioService: RadioServing {
+@MainActor
+public final class RadioService: RadioServing {
     private enum DesiredState: Sendable {
         case connected
         case disconnected
@@ -26,35 +27,42 @@ public actor RadioService: RadioServing {
     private var desiredState: DesiredState = .disconnected
     private var controllerEventTask: Task<Void, Never>?
     private var releaseTask: Task<Void, Never>?
-    private var subscribers: [UUID: AsyncStream<RadioEventMessage>.Continuation] = [:]
-    private var sequence: UInt64 = 0
+    private var releaseID: UUID?
+    private let radioEvents = RadioEvents()
     private var lastSnapshot: RadioResponse?
+    private var eventValues: ControllerValues?
+    private var hasStarted = false
     private var isShuttingDown = false
+    private var disconnectTask: Task<Void, Never>?
+    private var isConnecting = false
+    private var commandInProgress = false
 
-    public init(defaultReleaseTimeoutSeconds: Int? = nil) async {
+    public init(defaultReleaseTimeoutSeconds: Int? = nil) {
         self.defaultReleaseTimeoutSeconds = defaultReleaseTimeoutSeconds
-        self.controller = await MainActor.run { RadioBluetoothController() }
+        self.controller = RadioBluetoothController(autoReconnect: false)
     }
 
     public func start(autoConnect: Bool) async {
-        guard controllerEventTask == nil, !isShuttingDown else { return }
+        guard !hasStarted, !isShuttingDown else { return }
+        hasStarted = true
         desiredState = autoConnect ? .connected : .disconnected
-        if !autoConnect { await controller.disconnect() }
-        let stream = await controller.events()
-        lastSnapshot = await buildSnapshot()
+        let stream = controller.events()
+        let initial = controllerValues()
+        eventValues = initial
+        lastSnapshot = buildSnapshot(initial)
         controllerEventTask = Task { [weak self] in
-            for await _ in stream {
+            for await event in stream {
                 guard !Task.isCancelled else { break }
-                await self?.controllerDidChange()
+                self?.controllerDidChange(event)
             }
         }
-        if autoConnect { await controller.requestReconnect() }
+        if autoConnect { controller.requestReconnect() }
     }
 
-    public func snapshot() async -> RadioResponse { await buildSnapshot() }
+    public func snapshot() -> RadioResponse { buildSnapshot() }
 
-    public func radios() async -> [RadioSummary] {
-        let state = await controllerValues()
+    public func radios() -> [RadioSummary] {
+        let state = controllerValues()
         var radios = state.discovered.map {
             RadioSummary(
                 id: $0.id,
@@ -76,132 +84,168 @@ public actor RadioService: RadioServing {
         return radios
     }
 
-    public func events() async -> AsyncStream<RadioEventMessage> {
-        let id = UUID()
-        let initial = await buildSnapshot()
-        return AsyncStream(bufferingPolicy: .bufferingNewest(32)) { continuation in
-            subscribers[id] = continuation
-            continuation.yield(nextEvent(type: "radio.snapshot", data: .init(radio: initial)))
-            continuation.onTermination = { [weak self] _ in
-                Task { await self?.removeSubscriber(id) }
-            }
-        }
+    public func events() -> AsyncStream<RadioEventMessage> {
+        radioEvents.subscribe(snapshot: lastSnapshot ?? buildSnapshot())
     }
 
     public func startDiscovery() async throws {
         try ensureAvailableForWork()
-        try await controller.startScanning()
+        try controller.startScanning()
     }
 
-    public func stopDiscovery() async { await controller.stopScanning() }
+    public func stopDiscovery() {
+        guard !isShuttingDown, controller.connectionState == .scanning else { return }
+        controller.stopScanning()
+        if case .connected = desiredState { controller.requestReconnect() }
+    }
 
     public func connect(to radioID: UUID) async throws {
-        try ensureNotShuttingDown()
-        cancelRelease()
+        try ensureAvailableForWork()
+        guard !isConnecting, controller.connectedRadio == nil else { throw RadioServiceError.busy }
+        guard controller.discoveredRadios.contains(where: { $0.id == radioID }) else {
+            throw RadioBluetoothError.radioUnavailable
+        }
+        isConnecting = true
+        defer { isConnecting = false }
         desiredState = .connected
-        await controllerDidChange()
+        controllerDidChange()
         try await controller.connect(to: radioID)
     }
 
     public func disconnect() async {
+        guard !isShuttingDown else { return }
+        if let disconnectTask { await disconnectTask.value; return }
+        if case .released = desiredState { return }
         cancelRelease()
         desiredState = .disconnected
-        await controller.disconnect()
-        await controllerDidChange()
+        await disconnectController()
     }
 
     public func reconnect() async throws {
         try ensureNotShuttingDown()
+        guard disconnectTask == nil, !isConnecting else { throw RadioServiceError.busy }
+        guard controller.hasConfiguredRadio else { throw RadioServiceError.noConfiguredRadio }
         cancelRelease()
         desiredState = .connected
-        await controller.requestReconnect()
-        await controllerDidChange()
+        controller.requestReconnect()
+        controllerDidChange()
     }
 
     public func release(durationSeconds: Int?) async throws {
         try ensureNotShuttingDown()
+        guard disconnectTask == nil else { throw RadioServiceError.busy }
         let seconds = durationSeconds ?? defaultReleaseTimeoutSeconds
         if let seconds, !(1...86_400).contains(seconds) {
             throw RadioServiceError.invalidReleaseDuration
         }
         cancelRelease()
-        let until = seconds.map { Date().addingTimeInterval(TimeInterval($0)) }
+        let id = UUID()
+        releaseID = id
+        desiredState = .released(nil)
+        await disconnectController()
+        guard releaseID == id, !isShuttingDown, let seconds else { return }
+        let until = Date().addingTimeInterval(TimeInterval(seconds))
         desiredState = .released(until)
-        await controller.disconnect()
-        await controllerDidChange()
-        guard let seconds else { return }
+        controllerDidChange()
         releaseTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-            await self?.releaseExpired()
+            guard !Task.isCancelled else { return }
+            self?.releaseExpired(id: id)
         }
     }
 
     public func submitAuthorizationCode(_ code: String) async throws {
-        try ensureAvailableForWork()
-        try await controller.submitAuthorizationCode(code)
+        try await performCommand { try await controller.submitAuthorizationCode(code) }
     }
 
     public func requestCurrentState() async throws {
-        try ensureAvailableForWork()
-        try await controller.requestCurrentState()
+        try await performCommand { try await controller.requestCurrentState() }
     }
 
     public func setVolume(_ volume: Int) async throws {
-        try ensureAvailableForWork()
-        try await controller.setVolume(volume)
+        try await performCommand { try await controller.setVolume(volume) }
     }
 
     public func setSource(_ source: String) async throws {
-        try ensureAvailableForWork()
         guard let source = Self.source(named: source) else { throw RadioServiceError.invalidSource(source) }
-        try await controller.setSource(source)
+        try await performCommand { try await controller.setSource(source) }
     }
 
     public func setEqualizer(bass: Int, middle: Int, treble: Int) async throws {
-        try ensureAvailableForWork()
-        try await controller.setEqualizer(bass: bass, middle: middle, treble: treble)
+        try await performCommand { try await controller.setEqualizer(bass: bass, middle: middle, treble: treble) }
     }
 
     public func tuneFM(to frequencyHundredthsMHz: Int) async throws {
-        try ensureAvailableForWork()
-        try await controller.tuneFM(to: frequencyHundredthsMHz)
+        try await performCommand { try await controller.tuneFM(to: frequencyHundredthsMHz) }
     }
 
     public func scanFM(upward: Bool) async throws {
-        try ensureAvailableForWork()
-        try await controller.scanFM(upward: upward)
+        try await performCommand { try await controller.scanFM(upward: upward) }
     }
 
     public func scanDAB() async throws {
-        try ensureAvailableForWork()
-        try await controller.scanDAB()
+        try await performCommand { try await controller.scanDAB() }
     }
 
     public func requestDABStationList() async throws {
-        try ensureAvailableForWork()
-        try await controller.requestDABStationList()
+        try await performCommand { try await controller.requestDABStationList() }
     }
 
     public func selectDABStation(index: UInt8) async throws {
+        try await performCommand { try await controller.selectDABStation(index: index) }
+    }
+
+    public func setPower(_ isOn: Bool) async throws {
+        try await performCommand { try await controller.setPower(isOn) }
+    }
+
+    private func performCommand(_ operation: () async throws -> Void) async throws {
         try ensureAvailableForWork()
-        try await controller.selectDABStation(index: index)
+        guard !commandInProgress else { throw RadioServiceError.busy }
+        commandInProgress = true
+        defer { commandInProgress = false }
+        try Task.checkCancellation()
+        try await operation()
+    }
+
+    private func disconnectController() async {
+        if let disconnectTask { await disconnectTask.value; return }
+        let task = Task { [controller] in await controller.disconnect() }
+        disconnectTask = task
+        await task.value
+        disconnectTask = nil
+        controllerDidChange()
     }
 
     public func shutdown() async {
         guard !isShuttingDown else { return }
         isShuttingDown = true
-        releaseTask?.cancel()
-        releaseTask = nil
-        controllerEventTask?.cancel()
+        cancelRelease()
+        let eventTask = controllerEventTask
+        eventTask?.cancel()
         controllerEventTask = nil
-        await controller.disconnect()
-        let activeSubscribers = subscribers.values
-        subscribers.removeAll(keepingCapacity: false)
-        for continuation in activeSubscribers { continuation.finish() }
+        radioEvents.finish()
+        await disconnectController()
+        await eventTask?.value
     }
 
-    private func controllerDidChange() async {
-        let current = await buildSnapshot()
+    private func controllerDidChange(_ event: RadioControllerEvent? = nil) {
+        guard !isShuttingDown else { return }
+        var values = eventValues ?? controllerValues()
+        switch event {
+        case let .connectionStateChanged(state):
+            values.connection = state
+            if state == .authorized { values.configuredID = controller.configuredRadioID }
+        case let .radioStateChanged(state): values.radioState = state
+        case let .radioStateLivenessChanged(isLive): values.stateIsLive = isLive
+        case let .bluetoothAvailabilityChanged(availability): values.availability = availability
+        case let .connectedRadioChanged(radio): values.connected = radio
+        case let .errorChanged(error): values.lastError = error
+        case .discoveredRadiosChanged: return
+        case nil: break
+        }
+        eventValues = values
+        let current = buildSnapshot(values)
         defer { lastSnapshot = current }
         guard let previous = lastSnapshot else {
             publish(type: "radio.snapshot", data: .init(radio: current))
@@ -222,14 +266,14 @@ public actor RadioService: RadioServing {
         if previous.lastError != current.lastError, let error = current.lastError {
             publish(type: "radio.error", data: .init(error: error))
         }
-        if previous.state != current.state, previous.state.volume == current.state.volume,
-            previous.state.source == current.state.source, previous.state.equalizer == current.state.equalizer {
+        if previous.state != current.state || previous.stateIsLive != current.stateIsLive
+            || previous.connectedRadio != current.connectedRadio || previous.configuredRadioID != current.configuredRadioID {
             publish(type: "radio.state.changed", data: .init(radio: current))
         }
     }
 
-    private func buildSnapshot() async -> RadioResponse {
-        let values = await controllerValues()
+    private func buildSnapshot(_ captured: ControllerValues? = nil) -> RadioResponse {
+        let values = captured ?? controllerValues()
         let connected = values.connected.map {
             RadioSummary(
                 id: $0.id, name: $0.name, rssi: $0.rssi,
@@ -258,7 +302,7 @@ public actor RadioService: RadioServing {
         )
         return RadioResponse(
             connection: ConnectionResponse(
-                state: Self.connectionName(values.connection),
+                state: Self.connectionName(values.connection, awaitingRadio: values.configuredID != nil && desiredState.description == "connected"),
                 message: Self.connectionMessage(values.connection),
                 desiredState: desiredState.description,
                 releaseUntil: desiredState.releaseUntil,
@@ -272,9 +316,8 @@ public actor RadioService: RadioServing {
         )
     }
 
-    private func controllerValues() async -> ControllerValues {
-        await MainActor.run {
-            ControllerValues(
+    private func controllerValues() -> ControllerValues {
+        ControllerValues(
                 availability: controller.bluetoothAvailability,
                 connection: controller.connectionState,
                 discovered: controller.discoveredRadios,
@@ -283,33 +326,26 @@ public actor RadioService: RadioServing {
                 radioState: controller.radioState,
                 stateIsLive: controller.radioStateIsLive,
                 lastError: controller.lastError
-            )
-        }
+        )
     }
 
     private func publish(type: String, data: RadioEventData) {
-        let event = nextEvent(type: type, data: data)
-        for continuation in subscribers.values { continuation.yield(event) }
+        radioEvents.publish(type: type, data: data)
     }
-
-    private func nextEvent(type: String, data: RadioEventData) -> RadioEventMessage {
-        sequence &+= 1
-        return RadioEventMessage(sequence: sequence, type: type, data: data)
-    }
-
-    private func removeSubscriber(_ id: UUID) { subscribers[id] = nil }
 
     private func cancelRelease() {
+        releaseID = nil
         releaseTask?.cancel()
         releaseTask = nil
     }
 
-    private func releaseExpired() async {
-        guard case .released = desiredState, !isShuttingDown else { return }
+    private func releaseExpired(id: UUID) {
+        guard releaseID == id, !isShuttingDown else { return }
+        releaseID = nil
         releaseTask = nil
         desiredState = .connected
-        await controller.requestReconnect()
-        await controllerDidChange()
+        controller.requestReconnect()
+        controllerDidChange()
     }
 
     private func ensureNotShuttingDown() throws {
@@ -319,6 +355,7 @@ public actor RadioService: RadioServing {
     private func ensureAvailableForWork() throws {
         try ensureNotShuttingDown()
         if case .released = desiredState { throw RadioServiceError.released }
+        if disconnectTask != nil { throw RadioServiceError.busy }
     }
 
     private static func source(named name: String) -> RadioSource? {
@@ -348,9 +385,9 @@ public actor RadioService: RadioServing {
         switch preset { case .indoor: "indoor"; case .outdoor: "outdoor" }
     }
 
-    private static func connectionName(_ state: RadioConnectionState) -> String {
+    private static func connectionName(_ state: RadioConnectionState, awaitingRadio: Bool) -> String {
         switch state {
-        case .disconnected: "disconnected"
+        case .disconnected: awaitingRadio ? "unavailable" : "disconnected"
         case .scanning: "scanning"
         case .connecting: "connecting"
         case .discoveringServices: "discoveringServices"
@@ -398,12 +435,12 @@ public actor RadioService: RadioServing {
 }
 
 private struct ControllerValues: Sendable {
-    let availability: BluetoothAvailability
-    let connection: RadioConnectionState
+    var availability: BluetoothAvailability
+    var connection: RadioConnectionState
     let discovered: [DiscoveredRadio]
-    let connected: DiscoveredRadio?
-    let configuredID: UUID?
-    let radioState: RadioState
-    let stateIsLive: Bool
-    let lastError: String?
+    var connected: DiscoveredRadio?
+    var configuredID: UUID?
+    var radioState: RadioState
+    var stateIsLive: Bool
+    var lastError: String?
 }

@@ -1,5 +1,5 @@
 {
-  "originHash" : "ea90762500a9c2ec2eedbbd6e9390951b218a76f1b4a089ff4cf6fe782480624",
+  "originHash" : "257be1096fe7b1e3b6707f3b1948c90451de3f26026b7e40c0d0a37c1cdea37c",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -26,15 +26,6 @@
       "state" : {
         "revision" : "21c555abc6ff26c2cd1f9383976f706c25af207d",
         "version" : "0.4.1"
-      }
-    },
-    {
-      "identity" : "multipart-kit",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/vapor/multipart-kit.git",
-      "state" : {
-        "revision" : "a97308911fec948fd47a3d464465114b648e96b2",
-        "version" : "5.0.0-beta.2"
       }
     },
     {
