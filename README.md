@@ -1,46 +1,49 @@
-# dewalt-sound-server
+# DeWalt Sound Server
 
-`dewalt-sound-server` is a small Swift 6 service that keeps one shared connection to a compatible
-DeWalt radio and exposes it to a trusted local network. Bluetooth discovery, authorization, radio
-protocol handling, serialized writes, persisted credentials, and bounded automatic reconnection
-remain owned by the adjacent `dewalt-sound-kit` package.
+[![Linux CI](https://github.com/vdkdamian/dewalt-sound-server/actions/workflows/linux.yml/badge.svg?branch=main)](https://github.com/vdkdamian/dewalt-sound-server/actions/workflows/linux.yml)
+![Linux x86-64 and ARM64](https://img.shields.io/badge/Linux-x86--64%20%7C%20ARM64-FCC624?logo=linux&logoColor=black)
 
-The server pins Vapor **5.0.0-beta.4** and uses SwiftLog for server logging. Vapor's optional
-package traits are disabled. Keep `dewalt-sound-kit` beside the server checkout. The kit must
-include `RadioBluetoothController(autoReconnect:)` and the disconnect race fix.
+`dewalt-sound-server` is a Swift 6 service that lets clients on a trusted local network control
+a compatible DeWalt radio over HTTP. All clients share one Bluetooth Low Energy connection
+managed by [DeWalt Sound Kit](https://github.com/vdkdamian/dewalt-sound-kit).
 
-> [!NOTE]
-> `GET /radio/events` returns `501 Not Implemented`. Vapor leaves its server-side WebSocket
-> routes disabled through 5.0.0-beta.6. Beta.6 also requires Swift Crypto 5, which conflicts
-> with the kit's current D-Bus dependency. The event distributor is available inside the process.
+## Supported platforms
+
+The server requires Swift 6.4 and pins Vapor to `5.0.0-beta.4` with optional package traits disabled.
+
+- macOS 26.2 or later through CoreBluetooth.
+- Linux x86-64 through BlueZ and its system D-Bus API.
+- Linux ARM64 through BlueZ. Raspberry Pi Zero 2 W running 64-bit Raspberry Pi OS Lite is a
+  deployment target pending hardware validation.
 
 ## Architecture
 
-- `Application` configures Vapor 5, routes, logging, and lifecycle hooks.
-- `RadioService` owns one `RadioBluetoothController` on the main actor. It tracks desired connection
-  intent, forwards commands, implements release expiry, maps kit state into network DTOs, and
-  distributes events through per-client `AsyncStream` buffers capped at 32 messages.
-- HTTP route closures decode typed `Content` values and map kit errors to HTTP statuses.
-- `DeWaltSoundKit` remains the only component that imports CoreBluetooth or talks to BlueZ/D-Bus.
+`RadioService` owns one `RadioBluetoothController` on the main actor. It tracks whether the server
+should stay connected, handles release timeouts and publishes state changes to subscribers.
 
-The Bluetooth startup path is asynchronous. Vapor can serve `/health` while the adapter or radio is
-off. Shutdown cancels release/event tasks, finishes event subscribers, intentionally disconnects the
-radio, and then lets Vapor complete graceful shutdown.
+- `Application` configures Vapor, SwiftLog and the server lifecycle.
+- HTTP routes decode requests, forward commands to `RadioService` and map errors to HTTP responses.
+- `DeWaltSoundKit` handles discovery, authorization, credential storage, the radio protocol,
+  serialized writes and automatic reconnection.
 
-## Requirements and supported targets
+Bluetooth starts asynchronously, so `GET /health` works even when the adapter or radio is off.
+During shutdown, the server cancels pending tasks, finishes event streams and disconnects the radio.
 
-- Swift 6.4 (required by Vapor 5.0.0-beta.4)
-- macOS 26.2 or later for this Vapor prerelease
-- Linux x86-64 or ARM64 with a Swift 6.4 toolchain
-- Raspberry Pi OS Lite 64-bit on ARM64 is a deployment target, but physical hardware and binary
-  compatibility have not yet been validated
+## Building
 
-Vapor beta.4 brings a significant dependency graph. Release-build resident memory must be measured
-on the actual Pi Zero 2 W before claiming it fits comfortably in 512 MB.
+Check out `dewalt-sound-kit` alongside `dewalt-sound-server`. Swift Package Manager resolves the
+kit from `../dewalt-sound-kit`. Use a revision that includes `RadioBluetoothController(autoReconnect:)`
+and the disconnect race fix.
 
-## Development
+On Debian-based Linux systems, install and enable Bluetooth support first.
 
-From this directory:
+```bash
+sudo apt update
+sudo apt install bluez dbus
+sudo systemctl enable --now bluetooth
+```
+
+From the server directory on macOS or Linux, build, run the tests and start the server.
 
 ```bash
 swift package resolve
@@ -52,9 +55,45 @@ swift run dewalt-sound-server
 The server binds to `127.0.0.1:8080` by default. For another LAN device to connect, explicitly use
 `HOST=0.0.0.0` and strongly consider setting `API_TOKEN`.
 
-Tests inject an actor-based `RadioServing` mock and require no adapter or physical radio. The test
-suite uses Vapor 5's `VaporTesting` module. The adjacent kit has its own mock-transport tests for
-unexpected disconnection, reconnection, intentional disconnect, authorization, and write ordering.
+The tests use `VaporTesting` and a mock `RadioServing` implementation. They run without a Bluetooth
+adapter or physical radio.
+
+## Minimal discovery and connection example
+
+With the default configuration, open a second terminal and start discovery. Give the radio a
+few seconds to appear, then repeat `GET /radios` if needed.
+
+```bash
+curl http://127.0.0.1:8080/health
+curl -X POST http://127.0.0.1:8080/radios/discover
+curl http://127.0.0.1:8080/radios
+```
+
+Replace the example UUID with the discovered radio's `id`.
+
+```bash
+curl http://127.0.0.1:8080/radio/connect \
+  -H 'Content-Type: application/json' \
+  -d '{"radioID":"00000000-0000-0000-0000-000000000000"}'
+curl http://127.0.0.1:8080/radio/connection
+```
+
+If `state` is `authorizationCodeRequired`, replace `1234` with the four-digit code on the radio.
+
+```bash
+curl http://127.0.0.1:8080/radio/authorization \
+  -H 'Content-Type: application/json' \
+  -d '{"code":"1234"}'
+```
+
+Once connected, set the volume and check the radio state.
+
+```bash
+curl http://127.0.0.1:8080/radio/volume \
+  -H 'Content-Type: application/json' \
+  -d '{"volume":12}'
+curl http://127.0.0.1:8080/radio
+```
 
 ## Configuration
 
@@ -99,25 +138,13 @@ this plaintext HTTP server directly to the public internet.
 | `POST` | `/radio/dab/station` | Select a DAB station index |
 | `GET` | `/radio/events` | Reserved WebSocket endpoint; 501 on Vapor 5.0.0-beta.4 |
 
-Examples:
+## Connection behavior
+
+Use `POST /radio/release` to let another client connect directly over Bluetooth. The server
+disables automatic reconnection before disconnecting. The timeout starts when the disconnect
+completes.
 
 ```bash
-curl http://127.0.0.1:8080/health
-curl http://127.0.0.1:8080/radios
-
-curl -X POST http://127.0.0.1:8080/radios/discover \
-  -H 'Authorization: Bearer YOUR_TOKEN'
-
-curl -X POST http://127.0.0.1:8080/radio/connect \
-  -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer YOUR_TOKEN' \
-  -d '{"radioID":"00000000-0000-0000-0000-000000000000"}'
-
-curl -X POST http://127.0.0.1:8080/radio/volume \
-  -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer YOUR_TOKEN' \
-  -d '{"volume":12}'
-
 # Release using RADIO_RELEASE_TIMEOUT, or indefinitely if it is unset.
 curl -X POST http://127.0.0.1:8080/radio/release \
   -H 'Authorization: Bearer YOUR_TOKEN'
@@ -129,14 +156,14 @@ curl -X POST http://127.0.0.1:8080/radio/release \
   -d '{"durationSeconds":300}'
 ```
 
-Release disables reconnect before disconnecting. A configured timeout starts after disconnect
-completes. `POST /radio/reconnect` resumes the kit's retry policy for the previously authorized
-radio. A connection state of `unavailable` indicates that the server is waiting for that radio.
-Overlapping radio commands may receive `409 Conflict` and can be retried after the current command
-completes. If the iPhone cannot reach the server to request release, its direct BLE connection
-may still be unavailable.
+Call `POST /radio/reconnect` to resume automatic reconnection to the previously authorized radio
+before the timeout expires or after an indefinite release. The `unavailable` state means the
+server is waiting for that radio.
 
-## Event format
+Overlapping commands can return `409 Conflict`. Retry after the current command completes.
+If an iPhone cannot reach the server to request release, it may be unable to connect directly.
+
+## In-process events
 
 The event distributor assigns a monotonically increasing sequence number and emits an initial
 `radio.snapshot`, followed by types including `radio.connection.changed`, `radio.volume.changed`,
@@ -211,7 +238,7 @@ hardened image denies the service user; if needed, review
 `deploy/org.bluez.dewalt-sound.conf.example`, install a suitably restricted policy under
 `/etc/dbus-1/system.d/`, and reload D-Bus. Root is not otherwise required at runtime.
 
-## Memory observation
+### Memory observation
 
 Use a release build for measurements and observe RSS over hours, including reconnect cycles and
 slow network clients:
@@ -225,20 +252,32 @@ journalctl -u dewalt-sound-server --since '10 minutes ago'
 The design has no database, worker processes, polling loop, or unbounded application buffers. Those
 choices reduce risk but are not a substitute for measurement on the 512 MB device.
 
-## CI and validation boundaries
+## Known limitations
 
-The workflow targets native Ubuntu x86-64 and ARM64 runners with Swift 6.4. In the server
-repository's Actions settings, set `DEWALT_KIT_TOKEN` to a fine-grained token with Contents read
-access to the private kit. Set the `DEWALT_KIT_REF` variable to the full SHA of the kit commit
-containing the server integration changes. GitHub does not provide repository secrets to fork
-pull requests. The two jobs run the same commands as local verification.
+> [!NOTE]
+> Track bugs separately in [GitHub Issues](https://github.com/vdkdamian/dewalt-sound-server/issues).
+
+- `GET /radio/events` returns `501 Not Implemented` for authorized requests. Vapor's server-side
+  WebSocket routes remain disabled through `5.0.0-beta.6`. That version also requires Swift Crypto 5,
+  which conflicts with the kit's D-Bus dependency. Use `GET /radio` for a current snapshot.
+- Raspberry Pi OS binary compatibility, Bluetooth behavior and graceful shutdown with a live radio
+  still need hardware testing. Long-term memory use on the Pi Zero 2 W's 512 MB of RAM is unverified.
+- Avahi discovery from iOS still needs testing on a local network.
+
+## Continuous integration
+
+The [Linux workflow](.github/workflows/linux.yml) builds and runs the hardware-independent tests
+with Swift 6.4 on native x86-64 and ARM64 Ubuntu runners.
+
+Configure access to the private kit repository in the server repository's GitHub Actions settings.
+
+- Set the `DEWALT_KIT_TOKEN` secret to a fine-grained token with read access to the kit's contents.
+- Set the `DEWALT_KIT_REF` variable to the full 40-character commit SHA of a compatible kit revision.
+
+Pull requests from forks cannot access the repository secret. To reproduce the build and test
+steps locally, run the following commands from the server directory.
 
 ```bash
 swift build --build-tests
 swift test --skip-build
 ```
-
-CI configuration alone is not proof of Linux compatibility; only completed green runs count.
-Hardware BLE behavior, Raspberry Pi OS/glibc compatibility, long-run memory stability, Avahi
-discovery from iOS, and graceful shutdown with a live radio remain hardware/deployment validation
-items.
