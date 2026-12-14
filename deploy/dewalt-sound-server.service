@@ -9,19 +9,20 @@ User=dewalt-sound
 Group=dewalt-sound
 EnvironmentFile=-/etc/dewalt-sound-server
 Environment=DEWALT_SOUND_KIT_STATE_DIRECTORY=/var/lib/dewalt-sound-server
+Environment=XDG_CONFIG_HOME=/var/lib/dewalt-sound-server
 StateDirectory=dewalt-sound-server
 StateDirectoryMode=0700
 ExecStart=/usr/local/bin/dewalt-sound-server
 Restart=on-failure
 RestartSec=5s
-TimeoutStopSec=30s
+TimeoutStopSec=45s
 KillSignal=SIGTERM
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/dewalt-sound-server
-MemoryMax=350M
+MemoryAccounting=true
 
 [Install]
 WantedBy=multi-user.target

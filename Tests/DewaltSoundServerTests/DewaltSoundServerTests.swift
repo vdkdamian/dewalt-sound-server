@@ -37,6 +37,9 @@ struct DewaltSoundServerTests {
             let volume = try await client.post("/radio/volume", content: VolumeRequest(volume: 21))
             #expect(volume.status == .ok)
             #expect(await radio.volumes == [21])
+            let power = try await client.post("/radio/power", content: PowerRequest(isOn: false))
+            #expect(power.status == .ok)
+            #expect(await radio.powerRequests == [false])
 
             let source = try await client.post("/radio/source", content: SourceRequest(source: "dab"))
             #expect(source.status == .ok)
@@ -109,7 +112,7 @@ struct DewaltSoundServerTests {
         #expect(await radio.shutdownCount == 1)
     }
 
-    @Test("Concurrent commands stay serialized by the shared service")
+    @Test("Concurrent HTTP requests forward to the same service")
     func concurrentCommands() async throws {
         let radio = MockRadioService(snapshot: .connected)
         try await withServer(radio) { client in
@@ -124,7 +127,7 @@ struct DewaltSoundServerTests {
             }
         }
         #expect(await radio.volumes.count == 20)
-        #expect(await radio.maximumConcurrentCommands == 1)
+        #expect(await radio.volumes.sorted() == Array(0..<20))
     }
 
     @Test("Duplicate simultaneous connections are rejected")
@@ -143,52 +146,57 @@ struct DewaltSoundServerTests {
         #expect(await radio.connectCount == 1)
     }
 
-    @Test("Event streams deliver an initial snapshot in order to multiple clients")
+    @MainActor @Test("Event streams deliver an initial snapshot in order to multiple clients")
     func eventBroadcast() async throws {
-        let radio = MockRadioService(snapshot: .connected)
-        let first = await radio.events()
-        let second = await radio.events()
+        let events = RadioEvents()
+        let first = events.subscribe(snapshot: .connected)
+        let second = events.subscribe(snapshot: .connected)
         var firstIterator = first.makeAsyncIterator()
         var secondIterator = second.makeAsyncIterator()
         #expect(await firstIterator.next()?.type == "radio.snapshot")
         #expect(await secondIterator.next()?.type == "radio.snapshot")
 
-        await radio.emit(type: "radio.volume.changed", volume: 18)
+        events.publish(type: "radio.volume.changed", data: .init(volume: 18))
+        events.publish(type: "radio.volume.changed", data: .init(volume: 19))
         let firstEvent = await firstIterator.next()
         let secondEvent = await secondIterator.next()
         #expect(firstEvent?.sequence == secondEvent?.sequence)
         #expect(firstEvent?.data.volume == 18)
+        #expect(await firstIterator.next()?.data.volume == 19)
+        #expect(await secondIterator.next()?.data.volume == 19)
     }
 
-    @Test("Slow event clients have a bounded newest-value buffer")
+    @MainActor @Test("Slow event clients have a bounded newest-value buffer")
     func slowEventClient() async throws {
-        let radio = MockRadioService(snapshot: .connected)
-        let stream = await radio.events()
-        for volume in 0..<100 { await radio.emit(type: "radio.volume.changed", volume: volume) }
+        let events = RadioEvents()
+        let stream = events.subscribe(snapshot: .connected)
+        for volume in 0..<100 {
+            events.publish(type: "radio.volume.changed", data: .init(volume: volume))
+        }
         var iterator = stream.makeAsyncIterator()
         let oldestRetained = await iterator.next()
-        #expect((oldestRetained?.sequence ?? 0) >= 70)
+        #expect(oldestRetained?.data.volume == 68)
     }
 
-    @Test("Cancelled event clients are removed")
+    @MainActor @Test("Cancelled consumers finish and the event hub closes its subscriptions")
     func eventClientCancellation() async {
-        let radio = MockRadioService(snapshot: .connected)
+        let events = RadioEvents()
+        let stream = events.subscribe(snapshot: .connected)
+        let (started, signal) = AsyncStream<Void>.makeStream()
         let consumer = Task {
-            for await _ in await radio.events() {}
+            for await message in stream {
+                if message.type == "radio.snapshot" { signal.finish() }
+            }
         }
-        for _ in 0..<100 {
-            if await radio.subscriberCount == 1 { break }
-            await Task.yield()
-        }
-        #expect(await radio.subscriberCount == 1)
-
+        for await _ in started {}
         consumer.cancel()
         await consumer.value
-        for _ in 0..<100 {
-            if await radio.subscriberCount == 0 { break }
-            await Task.yield()
-        }
-        #expect(await radio.subscriberCount == 0)
+        var existing = events.subscribe(snapshot: .connected).makeAsyncIterator()
+        #expect(await existing.next()?.type == "radio.snapshot")
+        events.finish()
+        #expect(await existing.next() == nil)
+        var closed = events.subscribe(snapshot: .connected).makeAsyncIterator()
+        #expect(await closed.next() == nil)
     }
 
     @Test("Vapor beta.4 WebSocket endpoint reports the verified framework limitation")
@@ -228,37 +236,27 @@ private func withServer(
 
 private actor MockRadioService: RadioServing {
     private var value: RadioResponse
-    private var continuations: [UUID: AsyncStream<RadioEventMessage>.Continuation] = [:]
-    private var nextSequence: UInt64 = 0
     private var commandError: RadioServiceError?
     private var connectionGate: CheckedContinuation<Void, Never>?
     private var connectionAttempted: CheckedContinuation<Void, Never>?
     private var shouldSuspendConnections = false
-    private(set) var maximumConcurrentCommands = 0
     private(set) var startCount = 0
     private(set) var shutdownCount = 0
     private(set) var connectCount = 0
     private(set) var reconnectCount = 0
     private(set) var volumes: [Int] = []
+    private(set) var powerRequests: [Bool] = []
     private(set) var sources: [String] = []
     private(set) var releaseRequests: [Int?] = []
 
     init(snapshot: RadioResponse) { self.value = snapshot }
     var currentSnapshot: RadioResponse { value }
-    var subscriberCount: Int { continuations.count }
 
     func start(autoConnect: Bool) { startCount += 1 }
     func snapshot() -> RadioResponse { value }
     func radios() -> [RadioSummary] { value.connectedRadio.map { [$0] } ?? [] }
 
-    func events() -> AsyncStream<RadioEventMessage> {
-        let id = UUID()
-        return AsyncStream(bufferingPolicy: .bufferingNewest(32)) { continuation in
-            continuations[id] = continuation
-            continuation.yield(makeEvent(type: "radio.snapshot", data: .init(radio: value)))
-            continuation.onTermination = { [weak self] _ in Task { await self?.remove(id) } }
-        }
-    }
+    func events() -> AsyncStream<RadioEventMessage> { AsyncStream { $0.finish() } }
 
     func startDiscovery() throws { try checkError() }
     func stopDiscovery() {}
@@ -289,8 +287,12 @@ private actor MockRadioService: RadioServing {
 
     func setVolume(_ volume: Int) throws {
         try checkError()
-        maximumConcurrentCommands = max(maximumConcurrentCommands, 1)
         volumes.append(volume)
+    }
+
+    func setPower(_ isOn: Bool) throws {
+        try checkError()
+        powerRequests.append(isOn)
     }
 
     func setSource(_ source: String) throws {
@@ -308,11 +310,7 @@ private actor MockRadioService: RadioServing {
     func requestDABStationList() throws { try checkError() }
     func selectDABStation(index: UInt8) throws { try checkError() }
 
-    func shutdown() {
-        shutdownCount += 1
-        for continuation in continuations.values { continuation.finish() }
-        continuations.removeAll()
-    }
+    func shutdown() { shutdownCount += 1 }
 
     func setCommandError(_ error: RadioServiceError?) { commandError = error }
     func suspendConnections() { shouldSuspendConnections = true }
@@ -328,17 +326,6 @@ private actor MockRadioService: RadioServing {
         connectionGate = nil
     }
 
-    func emit(type: String, volume: Int) {
-        let event = makeEvent(type: type, data: .init(volume: volume))
-        for continuation in continuations.values { continuation.yield(event) }
-    }
-
-    private func makeEvent(type: String, data: RadioEventData) -> RadioEventMessage {
-        nextSequence += 1
-        return .init(sequence: nextSequence, type: type, data: data)
-    }
-
-    private func remove(_ id: UUID) { continuations[id] = nil }
     private func checkError() throws { if let commandError { throw commandError } }
 }
 

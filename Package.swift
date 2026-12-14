@@ -13,7 +13,7 @@ let package = Package(
         .executable(name: "dewalt-sound-server", targets: ["DewaltSoundServerExecutable"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/vapor/vapor.git", exact: "5.0.0-beta.4"),
+        .package(url: "https://github.com/vapor/vapor.git", exact: "5.0.0-beta.4", traits: []),
         .package(url: "https://github.com/apple/swift-log.git", exact: "1.16.1"),
         .package(path: "../dewalt-sound-kit"),
     ],
@@ -30,6 +30,7 @@ let package = Package(
             name: "DewaltSoundServerExecutable",
             dependencies: [
                 "DewaltSoundServer",
+                .product(name: "Vapor", package: "vapor"),
                 .product(name: "Logging", package: "swift-log"),
             ]
         ),

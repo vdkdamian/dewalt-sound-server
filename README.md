@@ -5,20 +5,19 @@ DeWalt radio and exposes it to a trusted local network. Bluetooth discovery, aut
 protocol handling, serialized writes, persisted credentials, and bounded automatic reconnection
 remain owned by the adjacent `dewalt-sound-kit` package.
 
-The server uses Vapor **5.0.0-beta.4**, pinned exactly in `Package.swift`. It does not use Vapor 4
-APIs. The local package dependency is `../dewalt-sound-kit`, which is the actual location in this
-workspace.
+The server pins Vapor **5.0.0-beta.4** and uses SwiftLog for server logging. Vapor's optional
+package traits are disabled. Keep `dewalt-sound-kit` beside the server checkout. The kit must
+include `RadioBluetoothController(autoReconnect:)` and the disconnect race fix.
 
-> WebSocket status: Vapor 5.0.0-beta.4 has its WebSocket route, upgrader, concurrency API, and
-> framework tests commented out with “Disable until we need it.” Consequently `GET /radio/events`
-> currently returns `501 Not Implemented`. The server's ordered, bounded event distributor is
-> implemented and tested, but it is intentionally not connected to an invented or Vapor 4 upgrade
-> API. Upgrade to a later verified Vapor 5 prerelease once Vapor restores a supported server API.
+> [!NOTE]
+> `GET /radio/events` returns `501 Not Implemented`. Vapor leaves its server-side WebSocket
+> routes disabled through 5.0.0-beta.6. Beta.6 also requires Swift Crypto 5, which conflicts
+> with the kit's current D-Bus dependency. The event distributor is available inside the process.
 
 ## Architecture
 
 - `Application` configures Vapor 5, routes, logging, and lifecycle hooks.
-- `RadioService` is one actor owning one `RadioBluetoothController`. It tracks desired connection
+- `RadioService` owns one `RadioBluetoothController` on the main actor. It tracks desired connection
   intent, forwards commands, implements release expiry, maps kit state into network DTOs, and
   distributes events through per-client `AsyncStream` buffers capped at 32 messages.
 - HTTP route closures decode typed `Content` values and map kit errors to HTTP statuses.
@@ -90,6 +89,7 @@ this plaintext HTTP server directly to the public internet.
 | `POST` | `/radio/authorization` | Submit the four-digit code shown by the radio |
 | `POST` | `/radio/state/refresh` | Ask the radio for its current state |
 | `POST` | `/radio/volume` | Set volume, 0–31 |
+| `POST` | `/radio/power` | Set power with `{"isOn":true}` or `{"isOn":false}` |
 | `POST` | `/radio/source` | Set `fm`, `dab`, `am`, `auxiliary`, `bluetooth`, or `off` |
 | `POST` | `/radio/equalizer` | Set bass, middle, and treble, each 0–8 |
 | `POST` | `/radio/fm/tune` | Tune using hundredths of MHz, e.g. `9870` |
@@ -118,7 +118,7 @@ curl -X POST http://127.0.0.1:8080/radio/volume \
   -H 'Authorization: Bearer YOUR_TOKEN' \
   -d '{"volume":12}'
 
-# Indefinite release; reconnect only after POST /radio/reconnect.
+# Release using RADIO_RELEASE_TIMEOUT, or indefinitely if it is unset.
 curl -X POST http://127.0.0.1:8080/radio/release \
   -H 'Authorization: Bearer YOUR_TOKEN'
 
@@ -129,10 +129,12 @@ curl -X POST http://127.0.0.1:8080/radio/release \
   -d '{"durationSeconds":300}'
 ```
 
-Release disables the server's reconnect intent before disconnecting and remains in that state until
-explicit reconnection or configured expiry. There is no competing server-side reconnect loop; the
-service resumes the kit's existing policy. Direct iPhone BLE fallback is still impossible when the
-iPhone cannot reach the server to request release.
+Release disables reconnect before disconnecting. A configured timeout starts after disconnect
+completes. `POST /radio/reconnect` resumes the kit's retry policy for the previously authorized
+radio. A connection state of `unavailable` indicates that the server is waiting for that radio.
+Overlapping radio commands may receive `409 Conflict` and can be retried after the current command
+completes. If the iPhone cannot reach the server to request release, its direct BLE connection
+may still be unavailable.
 
 ## Event format
 
@@ -148,9 +150,8 @@ The event distributor assigns a monotonically increasing sequence number and emi
 }
 ```
 
-Each future WebSocket client gets an independent newest-32-message buffer. A slow client therefore
-cannot block radio communication or grow memory without bound. Actual WebSocket transport remains
-blocked by Vapor beta.4 as described above.
+Each in-process subscriber has a buffer for the latest 32 messages. Retained events arrive in
+order. A slow subscriber can miss older events. The HTTP route currently has no WebSocket transport.
 
 ## Raspberry Pi OS Lite 64-bit deployment
 
@@ -160,9 +161,15 @@ Raspberry Pi OS compatible. Also verify the produced ELF architecture, dynamic l
 libraries, and Swift runtime availability:
 
 ```bash
+swift build -c release --product dewalt-sound-server
 file .build/release/dewalt-sound-server
 ldd .build/release/dewalt-sound-server
+readelf --version-info .build/release/dewalt-sound-server | grep GLIBC_
 ```
+
+Use the Pi's `getconf GNU_LIBC_VERSION` to check the required glibc symbol versions. Avoid CPU flags
+that target the build host if it is newer than the Pi's Cortex-A53. Check `ldd` again on the Pi and
+provide any required Swift runtime libraries from a compatible toolchain.
 
 On the Pi:
 
@@ -197,8 +204,8 @@ systemctl status dewalt-sound-server
 journalctl -u dewalt-sound-server -f
 ```
 
-The unit runs unprivileged, restarts after failures, sends SIGTERM for graceful shutdown, creates a
-mode-0700 state directory, and applies a 350 MB memory ceiling. Standard BlueZ system-bus policy
+The unit runs unprivileged, restarts after failures, sends SIGTERM for graceful shutdown, and creates a
+mode-0700 state directory. Standard BlueZ system-bus policy
 normally permits the required `org.bluez` calls. Do not install the example D-Bus policy unless a
 hardened image denies the service user; if needed, review
 `deploy/org.bluez.dewalt-sound.conf.example`, install a suitably restricted policy under
@@ -210,7 +217,7 @@ Use a release build for measurements and observe RSS over hours, including recon
 slow network clients:
 
 ```bash
-ps -o pid,rss,vsz,etime,command -C dewalt-sound-server
+systemctl show dewalt-sound-server -p MemoryCurrent -p MemoryPeak
 systemd-cgtop
 journalctl -u dewalt-sound-server --since '10 minutes ago'
 ```
@@ -220,7 +227,11 @@ choices reduce risk but are not a substitute for measurement on the 512 MB devic
 
 ## CI and validation boundaries
 
-The workflow builds and tests on native Ubuntu x86-64 and ARM64 runners with Swift 6.4 using:
+The workflow targets native Ubuntu x86-64 and ARM64 runners with Swift 6.4. In the server
+repository's Actions settings, set `DEWALT_KIT_TOKEN` to a fine-grained token with Contents read
+access to the private kit. Set the `DEWALT_KIT_REF` variable to the full SHA of the kit commit
+containing the server integration changes. GitHub does not provide repository secrets to fork
+pull requests. The two jobs run the same commands as local verification.
 
 ```bash
 swift build --build-tests

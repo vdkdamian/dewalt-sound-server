@@ -15,6 +15,7 @@ public func makeApplication(
     serverConfiguration.eTagHashCacheCapacity = 8
 
     let app = try Application(environment, configuration: serverConfiguration)
+    app.routes.defaultMaxBodySize = "4kb"
     let service: any RadioServing
     if let radioService {
         service = radioService
@@ -91,7 +92,15 @@ private func registerRoutes(_ app: Application, service: any RadioServing, apiTo
     app.post("radio", "volume") { request -> CommandResponse in
         try requireToken(request, configuredToken: apiToken)
         let body = try await request.content.decode(VolumeRequest.self)
+        guard (0...31).contains(body.volume) else {
+            throw Abort(.unprocessableContent, reason: "Volume must be between 0 and 31.")
+        }
         return try await command(service) { try await service.setVolume(body.volume) }
+    }
+    app.post("radio", "power") { request -> CommandResponse in
+        try requireToken(request, configuredToken: apiToken)
+        let body = try await request.content.decode(PowerRequest.self)
+        return try await command(service) { try await service.setPower(body.isOn) }
     }
     app.post("radio", "source") { request -> CommandResponse in
         try requireToken(request, configuredToken: apiToken)
@@ -164,23 +173,23 @@ private func requireToken(_ request: Request, configuredToken: String?) throws {
 private func constantTimeEqual(_ lhs: String, _ rhs: String) -> Bool {
     let left = Array(lhs.utf8)
     let right = Array(rhs.utf8)
-    var difference = UInt8(truncatingIfNeeded: left.count ^ right.count)
+        var difference = left.count ^ right.count
     let count = max(left.count, right.count)
     for index in 0..<count {
-        difference |= (index < left.count ? left[index] : 0) ^ (index < right.count ? right[index] : 0)
+        difference |= Int((index < left.count ? left[index] : 0) ^ (index < right.count ? right[index] : 0))
     }
     return difference == 0
 }
 
 private func decodeOptionalBody<T: Decodable>(_ request: Request, as type: T.Type) async throws -> T? {
-    guard request.headers.contentType != nil else { return nil }
+    guard let body = try await request.body.collect(), !body.isEmpty else { return nil }
     return try await request.content.decode(type)
 }
 
 private func apiAbort(_ error: any Error) -> Abort {
     if let error = error as? RadioServiceError {
         switch error {
-        case .released: return Abort(.conflict, reason: error.localizedDescription)
+        case .released, .busy, .noConfiguredRadio: return Abort(.conflict, reason: error.localizedDescription)
         case .invalidSource, .invalidReleaseDuration:
             return Abort(.unprocessableContent, reason: error.localizedDescription)
         case .shuttingDown: return Abort(.serviceUnavailable, reason: error.localizedDescription)
