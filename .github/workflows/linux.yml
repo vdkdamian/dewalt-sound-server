@@ -33,14 +33,15 @@ jobs:
           path: dewalt-sound-kit
           ref: b20f6f13fb6c881d94db6784c3f1981fdbf37cfc
           persist-credentials: false
-      - uses: swift-actions/setup-swift@v3
-        with:
-          swift-version: "6.4"
       - name: Verify native Swift toolchain
         run: |
           test "$(uname -m)" = "${{ matrix.architecture }}"
-          swift --version
-          swift -print-target-info
+          version="$(swift --version)"
+          echo "$version"
+          [[ "$version" == "Swift version 6.4."* || "$version" == "Swift version 6.4 "* ]]
+          target="$(swift -print-target-info | jq -r '.target.unversionedTriple')"
+          echo "Swift target: $target"
+          test "$target" = "${{ matrix.architecture }}-unknown-linux-gnu"
       - name: Build tests
         run: swift build --build-tests
       - name: Run tests without rebuilding

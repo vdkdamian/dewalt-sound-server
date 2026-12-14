@@ -267,7 +267,7 @@ choices reduce risk but are not a substitute for measurement on the 512 MB devic
 ## Continuous integration
 
 The [Linux workflow](.github/workflows/linux.yml) builds and runs the hardware-independent tests
-with Swift 6.4 on native x86-64 and ARM64 Ubuntu runners.
+with the preinstalled Swift 6.4 toolchain on native x86-64 and ARM64 Ubuntu runners.
 
 The workflow checks out the public `dewalt-sound-kit` repository alongside the server at a
 pinned commit. No additional repository secrets or variables are required. To test a newer kit
