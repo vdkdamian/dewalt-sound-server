@@ -269,13 +269,12 @@ choices reduce risk but are not a substitute for measurement on the 512 MB devic
 The [Linux workflow](.github/workflows/linux.yml) builds and runs the hardware-independent tests
 with Swift 6.4 on native x86-64 and ARM64 Ubuntu runners.
 
-Configure access to the private kit repository in the server repository's GitHub Actions settings.
+The workflow checks out the public `dewalt-sound-kit` repository alongside the server at a
+pinned commit. No additional repository secrets or variables are required. To test a newer kit
+revision, update the `ref` in the workflow's **Check out DeWalt Sound Kit** step.
 
-- Set the `DEWALT_KIT_TOKEN` secret to a fine-grained token with read access to the kit's contents.
-- Set the `DEWALT_KIT_REF` variable to the full 40-character commit SHA of a compatible kit revision.
-
-Pull requests from forks cannot access the repository secret. To reproduce the build and test
-steps locally, run the following commands from the server directory.
+To reproduce the build and test steps locally, use the same kit revision and run these commands
+from the server directory.
 
 ```bash
 swift build --build-tests

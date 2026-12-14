@@ -26,26 +26,12 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: dewalt-sound-server
-      - name: Check private kit configuration
-        env:
-          DEWALT_KIT_TOKEN: ${{ secrets.DEWALT_KIT_TOKEN }}
-          DEWALT_KIT_REF: ${{ vars.DEWALT_KIT_REF }}
-        run: |
-          if [[ -z "$DEWALT_KIT_TOKEN" ]]; then
-            echo "::error::Set the DEWALT_KIT_TOKEN Actions secret with Contents: Read access to dewalt-sound-kit."
-            exit 1
-          fi
-          if [[ ! "$DEWALT_KIT_REF" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Set the DEWALT_KIT_REF Actions variable to the full commit SHA of the compatible kit."
-            exit 1
-          fi
-      - name: Check out local package dependency
+      - name: Check out DeWalt Sound Kit
         uses: actions/checkout@v4
         with:
           repository: vdkdamian/dewalt-sound-kit
           path: dewalt-sound-kit
-          ref: ${{ vars.DEWALT_KIT_REF }}
-          token: ${{ secrets.DEWALT_KIT_TOKEN }}
+          ref: b20f6f13fb6c881d94db6784c3f1981fdbf37cfc
           persist-credentials: false
       - uses: swift-actions/setup-swift@v3
         with:
