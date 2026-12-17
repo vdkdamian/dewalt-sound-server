@@ -199,6 +199,28 @@ public final class RadioService: RadioServing {
         try await performCommand { try await controller.setPower(isOn) }
     }
 
+    public func control(_ action: RadioAction) async throws {
+        try await performCommand {
+            switch action.operation {
+            case .pair: try await controller.pairWithNewCode()
+            case .retry: try await controller.retryAuthorization()
+            case .indoor: try await controller.applyEqualizerPreset(.indoor)
+            case .outdoor: try await controller.applyEqualizerPreset(.outdoor)
+            case .saveFM: try await controller.storeCurrentFMFavorite()
+            case .toggleDAB: try await controller.toggleCurrentDABFavorite()
+            case .selectFM:
+                guard let station = controller.radioState.fmPresets.first(where: { $0.preset == action.preset })
+                else { throw RadioBluetoothError.radioUnavailable }
+                try await controller.selectFavorite(.fm(station))
+            case .selectDAB, .removeDAB:
+                guard let station = controller.radioState.dabPresets.first(where: { $0.preset == action.preset })
+                else { throw RadioBluetoothError.radioUnavailable }
+                if action.operation == .removeDAB { try await controller.removeDABFavorite(station) }
+                else { try await controller.selectFavorite(.dab(station)) }
+            }
+        }
+    }
+
     private func performCommand(_ operation: () async throws -> Void) async throws {
         try ensureAvailableForWork()
         guard !commandInProgress else { throw RadioServiceError.busy }

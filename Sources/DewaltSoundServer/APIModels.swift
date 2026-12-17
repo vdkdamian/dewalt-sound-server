@@ -1,6 +1,14 @@
 import Foundation
 import Vapor
 
+public struct RadioAction: Content {
+    public enum Operation: String, Codable, Sendable {
+        case pair, retry, indoor, outdoor, saveFM, toggleDAB, removeDAB, selectFM, selectDAB
+    }
+    public let operation: Operation
+    public let preset: UInt8?
+}
+
 public struct HealthResponse: Content, Equatable {
     public let status: String
     public let radioConnected: Bool

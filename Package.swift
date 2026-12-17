@@ -15,6 +15,8 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/vapor/vapor.git", exact: "5.0.0-beta.4", traits: []),
         .package(url: "https://github.com/apple/swift-log.git", exact: "1.16.1"),
+        .package(url: "https://github.com/swift-server/async-http-client.git", exact: "1.35.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", exact: "4.5.2"),
         .package(path: "../dewalt-sound-kit"),
     ],
     targets: [
@@ -23,6 +25,8 @@ let package = Package(
             dependencies: [
                 .product(name: "Vapor", package: "vapor"),
                 .product(name: "Logging", package: "swift-log"),
+                .product(name: "AsyncHTTPClient", package: "async-http-client"),
+                .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "DeWaltSoundKit", package: "dewalt-sound-kit"),
             ]
         ),
