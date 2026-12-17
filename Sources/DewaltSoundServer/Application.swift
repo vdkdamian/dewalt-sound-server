@@ -22,14 +22,26 @@ public func makeApplication(
     } else {
         service = await RadioService(defaultReleaseTimeoutSeconds: settings.radioReleaseTimeoutSeconds)
     }
-    app.addLifecycleHandler(RadioLifecycleHandler(service: service, autoConnect: settings.radioAutoConnect))
+    let updates = settings.apiToken == nil ? nil : ActivityUpdates(service: service)
+    app.addLifecycleHandler(RadioLifecycleHandler(service: service, autoConnect: settings.radioAutoConnect, updates: updates))
     registerRoutes(app, service: service, apiToken: settings.apiToken)
+    app.post("radio", "activity") { request -> String in
+        try requireToken(request, configuredToken: settings.apiToken)
+        guard let updates else { throw Abort(.serviceUnavailable, reason: "Configure API_TOKEN and APNs on the server.") }
+        try await updates.register(request.content.decode(ActivityRegistration.self))
+        return "ok"
+    }
+    app.post("radio", "session") { request -> RadioResponse in
+        try requireToken(request, configuredToken: settings.apiToken)
+        return await service.snapshot()
+    }
     return app
 }
 
 private struct RadioLifecycleHandler: LifecycleHandler {
     let service: any RadioServing
     let autoConnect: Bool
+    let updates: ActivityUpdates?
 
     func didBoot(_ application: Application) async throws {
         await service.start(autoConnect: autoConnect)
@@ -37,6 +49,7 @@ private struct RadioLifecycleHandler: LifecycleHandler {
     }
 
     func shutdown(_ application: Application) async {
+        await updates?.stop()
         await service.shutdown()
         Logger.current.info("Radio service stopped")
     }
@@ -88,6 +101,11 @@ private func registerRoutes(_ app: Application, service: any RadioServing, apiTo
     app.post("radio", "state", "refresh") { request -> CommandResponse in
         try requireToken(request, configuredToken: apiToken)
         return try await command(service) { try await service.requestCurrentState() }
+    }
+    app.post("radio", "control") { request -> CommandResponse in
+        try requireToken(request, configuredToken: apiToken)
+        let action = try await request.content.decode(RadioAction.self)
+        return try await command(service) { try await service.control(action) }
     }
     app.post("radio", "volume") { request -> CommandResponse in
         try requireToken(request, configuredToken: apiToken)

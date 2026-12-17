@@ -182,6 +182,20 @@ order. A slow subscriber can miss older events. The HTTP route currently has no 
 
 ## Raspberry Pi OS Lite 64-bit deployment
 
+For a new Pi Zero 2 W the [app installer](../dewalt-sound/README.md)
+can perform the installation over SSH. Configure Wi-Fi, an admin user
+and SSH password authentication in Imager. Boot the Pi and choose
+**Wi-Fi → Install on Raspberry Pi** in the app. The wizard installs
+the bundled ARM64 build, creates a private environment file, starts the
+service and connects to the radio setup screen. The steps below describe
+the manual alternative.
+
+To refresh the server shipped in the app, run `deploy/build-pi-package.sh`
+with Docker and sibling app and kit checkouts. The generated package
+includes the Swift runtime, uses Debian system libraries and does not
+require Swift or Docker on the Pi. The unit unsets HOSTNAME so Vapor
+uses the configured HOST even when the OS supplies a hostname.
+
 Build on an ARM64 Linux environment compatible with the target Pi OS release. Match the Pi's glibc
 version or build against an older compatible userspace; an Ubuntu ARM64 build is not automatically
 Raspberry Pi OS compatible. Also verify the produced ELF architecture, dynamic loader, linked
@@ -280,3 +294,43 @@ from the server directory.
 swift build --build-tests
 swift test --skip-build
 ```
+
+## iOS app and Live Activities
+
+Use the matching kit checkout containing `Playlist` and `NowPlaying`.
+The iOS setup screen can export the environment file for a new Pi with
+a random token. Install it privately as described above. Keep the environment
+file and credentials out of version control.
+
+The following routes require the configured bearer token.
+
+| POST route | Body and result |
+|---|---|
+| /radio/session | Empty JSON object. Validates access and returns the same snapshot as GET /radio without changing the radio. |
+| /radio/control | `{"operation":"selectDAB","preset":1}`. Operations are pair, retry, indoor, outdoor, saveFM, toggleDAB, removeDAB, selectFM and selectDAB. The last three require an existing preset. Returns a command response. |
+| /radio/activity | `{"token":"<hex ActivityKit push token>","remove":false}`. Use true to unregister. Returns 503 unless both API_TOKEN and APNs credentials are configured. |
+
+For background updates, enable Push Notifications for the iOS app and add
+these variables to the existing environment file. Use an Apple APNs signing
+key readable by the service user, e.g. a root-owned file with group
+`dewalt-sound` and mode 0640 outside the home directory. Never send the
+private key to the phone. Restart the service after changes.
+
+```dotenv
+APNS_KEY_PATH=/etc/dewalt-sound-apns.p8
+APNS_KEY_ID=YOUR_KEY_ID
+APNS_TEAM_ID=YOUR_TEAM_ID
+APNS_ENVIRONMENT=sandbox
+```
+
+Use `production` for TestFlight and App Store builds. The topic uses the
+app identifier `com.novem.DeWaltSound`. If you change it, also update the
+topic in ActivityUpdates.swift. The Pi needs the correct time and outbound
+HTTPS access to APNs and the broadcaster feeds. Keep the LAN endpoint private.
+The server stores up to 16 ActivityKit tokens in memory for up to eight hours.
+It checks the shared radio every 15 seconds only while subscribed, sends
+changes and periodic refreshes at low priority, and ends activities on loss
+of FM/DAB playback. Apple may delay delivery. A restart clears subscriptions.
+The kit queries Nu op de Radio for Studio Brussel and recognized VRT stations,
+and the feeds for Qmusic Belgium and Joe Belgium. It falls
+back to the station when no current play can be verified.

@@ -8,6 +8,8 @@ Type=simple
 User=dewalt-sound
 Group=dewalt-sound
 EnvironmentFile=-/etc/dewalt-sound-server
+# Vapor also reads HOSTNAME, which can override HOST on some systems.
+UnsetEnvironment=HOSTNAME
 Environment=DEWALT_SOUND_KIT_STATE_DIRECTORY=/var/lib/dewalt-sound-server
 Environment=XDG_CONFIG_HOME=/var/lib/dewalt-sound-server
 StateDirectory=dewalt-sound-server

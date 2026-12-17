@@ -22,6 +22,7 @@ public protocol RadioServing: Sendable {
     func scanDAB() async throws
     func requestDABStationList() async throws
     func selectDABStation(index: UInt8) async throws
+    func control(_ action: RadioAction) async throws
     func shutdown() async
 }
 

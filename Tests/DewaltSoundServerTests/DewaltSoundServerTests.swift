@@ -34,6 +34,9 @@ struct DewaltSoundServerTests {
     func validCommands() async throws {
         let radio = MockRadioService(snapshot: .connected)
         try await withServer(radio) { client in
+            let action = RadioAction(operation: .indoor, preset: nil)
+            #expect(try await client.post("/radio/control", content: action).status == .ok)
+            #expect(try await client.post("/radio/activity").status == .serviceUnavailable)
             let volume = try await client.post("/radio/volume", content: VolumeRequest(volume: 21))
             #expect(volume.status == .ok)
             #expect(await radio.volumes == [21])
@@ -79,7 +82,12 @@ struct DewaltSoundServerTests {
         settings.apiToken = "local-secret"
         try await withServer(radio, settings: settings) { client in
             #expect(try await client.get("/health").status == .ok)
-            #expect(try await client.post("/radio/disconnect").status == .unauthorized)
+            for path in ["/radio/session", "/radio/control", "/radio/activity", "/radio/disconnect"] {
+                #expect(try await client.post(URI(string: path)).status == .unauthorized)
+            }
+            let session = try await client.post("/radio/session", headers: [.authorization: "Bearer local-secret"])
+            #expect(session.status == .ok)
+            #expect(try await session.content.decode(RadioResponse.self) == .connected)
             let authorized = try await client.post(
                 "/radio/disconnect", headers: [.authorization: "Bearer local-secret"]
             )
@@ -310,6 +318,7 @@ private actor MockRadioService: RadioServing {
     func requestDABStationList() throws { try checkError() }
     func selectDABStation(index: UInt8) throws { try checkError() }
 
+    func control(_ action: RadioAction) throws { try checkError() }
     func shutdown() { shutdownCount += 1 }
 
     func setCommandError(_ error: RadioServiceError?) { commandError = error }
