@@ -31,8 +31,9 @@ jobs:
             cd /build
             for repo in dewalt-sound-server dewalt-sound-kit; do
               mkdir "$repo"
-              cp -R /src/$repo/{Sources,Tests,Package.swift,Package.resolved} "$repo/"
+              cp -R /src/$repo/{Sources,Tests,Package.swift} "$repo/"
             done
+            cp /src/dewalt-sound-server/Package.resolved dewalt-sound-server/
             cd dewalt-sound-server
             swift test --force-resolved-versions -j 4'
       - name: Build and verify the Bookworm binary

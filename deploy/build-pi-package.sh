@@ -23,8 +23,9 @@ docker run --rm --platform linux/arm64 \
     cd /build
     for target in kit server; do
         mkdir "dewalt-sound-$target"
-        cp -R /source/$target/{Sources,Tests,Package.swift,Package.resolved} "dewalt-sound-$target/"
+        cp -R /source/$target/{Sources,Tests,Package.swift} "dewalt-sound-$target/"
     done
+    cp /source/server/Package.resolved dewalt-sound-server/
     cd dewalt-sound-server
     swift build --force-resolved-versions --product dewalt-sound-server -c release -j 4 --static-swift-stdlib >&2
     binary=.build/release/dewalt-sound-server
