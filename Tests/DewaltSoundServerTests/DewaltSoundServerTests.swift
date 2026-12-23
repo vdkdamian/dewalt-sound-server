@@ -37,6 +37,52 @@ struct DewaltSoundServerTests {
         }
     }
 
+    @Test("MCP radio controls need the API token")
+    func mcpControls() async throws {
+        let radio = MockRadioService(snapshot: .connected)
+        try await withServer(radio, settings: .init(apiToken: "test-token")) { client in
+            func send(_ json: String, token: String?) async throws -> (status: HTTPResponse.Status, text: String) {
+                var headers: HTTPFields = [HTTPField.Name("Host")!: "localhost:8080", .accept: "application/json, text/event-stream"]
+                if let token { headers[.authorization] = "Bearer " + token }
+                let response = try await client.post("/mcp", headers: headers, beforeSend: {
+                    $0.headers.contentType = .json
+                    $0.body = .init(string: json)
+                })
+                var body = response.body
+                return (response.status, String(decoding: try await body.collect() ?? Data(), as: UTF8.self))
+            }
+            func call(_ name: String, _ arguments: String, token: String? = "test-token") async throws -> String {
+                try await send(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"\#(name)","arguments":\#(arguments)}}"#, token: token).text
+            }
+            let list = #"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#
+
+            let anonymous = try await send(list, token: nil)
+            #expect(anonymous.text.contains("radio_status") && !anonymous.text.contains("set_volume"))
+            _ = try await call("set_volume", #"{"volume":9}"#, token: nil)
+            #expect(try await send(list, token: "wrong").status == .unauthorized)
+            #expect(await radio.volumes.isEmpty)
+
+            let authorized = try await send(list, token: "test-token").text
+            for name in ["radio_status", "radio_state", "set_volume", "set_source", "select_dab_station", "radio_action", "release_radio"] {
+                #expect(authorized.contains("\"\(name)\""))
+            }
+            #expect(try await call("set_volume", #"{"volume":9}"#).contains("Accepted"))
+            #expect(try await call("set_volume", #"{"volume":32}"#).contains("\"isError\":true"))
+            #expect(try await call("set_volume", "{}").contains("\"isError\":true"))
+            #expect(await radio.volumes == [9])
+            _ = try await call("set_power", #"{"isOn":false}"#)
+            #expect(await radio.powerRequests == [false])
+            _ = try await call("set_source", #"{"source":"dab"}"#)
+            #expect(await radio.sources == ["dab"])
+            _ = try await call("release_radio", #"{"durationSeconds":60}"#)
+            #expect(await radio.releaseRequests == [60])
+            #expect(try await call("radio_state", "{}").contains("batteryLevel"))
+
+            await radio.setCommandError(.busy)
+            #expect(try await call("scan_dab", "{}").contains("Another radio operation is in progress."))
+        }
+    }
+
     @Test("Connection history deduplicates identical samples and bounds memory")
     func boundedHistory() {
         var history = LinkHistory()

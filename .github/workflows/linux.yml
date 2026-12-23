@@ -31,7 +31,7 @@ jobs:
         with:
           repository: vdkdamian/dewalt-sound-kit
           path: dewalt-sound-kit
-          ref: 4095bf6e7d4be6348a19da8111c814df91e2365b
+          ref: 96ce9066dc984603d04b51af3370bdce3f5e26ac # 1.1.0
           persist-credentials: false
       - name: Verify native Swift toolchain
         run: |
