@@ -334,3 +334,42 @@ of FM/DAB playback. Apple may delay delivery. A restart clears subscriptions.
 The kit queries Nu op de Radio for Studio Brussel and recognized VRT stations,
 and the feeds for Qmusic Belgium and Joe Belgium. It falls
 back to the station when no current play can be verified.
+
+## Raspberry Pi diagnostics over MCP
+
+The bridge runs the [official Swift SDK](https://github.com/modelcontextprotocol/swift-sdk)
+inside the server process. Connect a Streamable HTTP client on the same trusted LAN:
+
+```sh
+codex mcp add dewalt-sound --url http://dewalt-sound.local:8080/mcp
+```
+
+Use the Pi's actual mDNS hostname and configured port. The stateless POST endpoint
+rejects browser origins. Like the public radio status API, it is readable by
+other machines on the LAN. Keep it behind the LAN firewall. It accepts no
+commands to modify settings, run processes, pair or control a radio.
+
+- `radio_status` reports the current link state, Bluetooth availability, desired
+  state, liveness and last known error category and signal level.
+- `connection_history` returns the last 64 link transitions with UTC timestamps.
+  Changes are recorded locally without a connected MCP client. Restarting clears
+  history. An old D-Bus error alone does not establish a new disconnect.
+- `wifi_status` reads wlan0 signal and packet counters where the driver exports
+  them. Missing counters do not imply a failed connection.
+
+If the endpoint is unreachable, compare the next history response with the
+outage window. Continuous Bluetooth connectivity can help isolate a client or
+LAN issue. No MCP request can reach the Pi while its network is offline.
+
+## Raspberry Pi releases
+
+The Raspberry Pi package workflow runs on pull requests and manual dispatch.
+It checks out the pinned kit revision, runs ARM64 tests and uploads the
+Bookworm build as an Actions artifact. Keep the kit revision in sync with Linux CI.
+A pushed stable tag (for example `v1.2.3`) also publishes `server-arm64.gz`
+and `server.sha256` to GitHub Releases after both build and tests pass.
+Only the publish job has write access. Publishing a tag makes its executable
+available for installation, so tag only reviewed commits.
+
+For a standalone build, set `PI_OUTPUT_DIR` to an output directory when running
+`deploy/build-pi-package.sh`. Without it the script updates the sibling app bundle.

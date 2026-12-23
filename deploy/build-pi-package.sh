@@ -6,7 +6,12 @@ server=$(cd "$(dirname "$0")/.." && pwd)
 kit="$server/../dewalt-sound-kit"
 payload="$server/../dewalt-sound/PiInstaller/Sources/PiInstaller/ServerPayload"
 test -f "$kit/Package.swift"
-test -f "$payload/install.py"
+if [[ -n "${PI_OUTPUT_DIR:-}" ]]; then
+    payload=$PI_OUTPUT_DIR
+    mkdir -p "$payload"
+else
+    test -f "$payload/install.py"
+fi
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp/server-arm64.gz" "$tmp/server.sha256"; rmdir "$tmp"' EXIT
 
@@ -18,8 +23,9 @@ docker run --rm --platform linux/arm64 \
     cd /build
     for target in kit server; do
         mkdir "dewalt-sound-$target"
-        cp -R /source/$target/{Sources,Tests,Package.swift,Package.resolved} "dewalt-sound-$target/"
+        cp -R /source/$target/{Sources,Tests,Package.swift} "dewalt-sound-$target/"
     done
+    cp /source/server/Package.resolved dewalt-sound-server/
     cd dewalt-sound-server
     swift build --force-resolved-versions --product dewalt-sound-server -c release -j 4 --static-swift-stdlib >&2
     binary=.build/release/dewalt-sound-server

@@ -24,6 +24,7 @@ public func makeApplication(
     }
     let updates = settings.apiToken == nil ? nil : ActivityUpdates(service: service)
     app.addLifecycleHandler(RadioLifecycleHandler(service: service, autoConnect: settings.radioAutoConnect, updates: updates))
+    await registerDiagnostics(app, service: service, port: settings.port)
     registerRoutes(app, service: service, apiToken: settings.apiToken)
     app.post("radio", "activity") { request -> String in
         try requireToken(request, configuredToken: settings.apiToken)

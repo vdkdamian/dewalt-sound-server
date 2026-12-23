@@ -28,6 +28,7 @@ public final class RadioService: RadioServing {
     private var controllerEventTask: Task<Void, Never>?
     private var releaseTask: Task<Void, Never>?
     private var releaseID: UUID?
+    private(set) var history = LinkHistory()
     private let radioEvents = RadioEvents()
     private var lastSnapshot: RadioResponse?
     private var eventValues: ControllerValues?
@@ -49,7 +50,9 @@ public final class RadioService: RadioServing {
         let stream = controller.events()
         let initial = controllerValues()
         eventValues = initial
-        lastSnapshot = buildSnapshot(initial)
+        let snapshot = buildSnapshot(initial)
+        lastSnapshot = snapshot
+        history.record(snapshot)
         controllerEventTask = Task { [weak self] in
             for await event in stream {
                 guard !Task.isCancelled else { break }
@@ -268,6 +271,7 @@ public final class RadioService: RadioServing {
         }
         eventValues = values
         let current = buildSnapshot(values)
+        history.record(current)
         defer { lastSnapshot = current }
         guard let previous = lastSnapshot else {
             publish(type: "radio.snapshot", data: .init(radio: current))

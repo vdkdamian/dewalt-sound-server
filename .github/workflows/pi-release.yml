@@ -1,0 +1,67 @@
+name: Raspberry Pi package
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: dewalt-sound-server
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: vdkdamian/dewalt-sound-kit
+          ref: 4095bf6e7d4be6348a19da8111c814df91e2365b
+          path: dewalt-sound-kit
+          persist-credentials: false
+      - name: Test on ARM64
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" swift:6.4.1-bookworm bash -ec '
+            mkdir /build
+            cd /build
+            for repo in dewalt-sound-server dewalt-sound-kit; do
+              mkdir "$repo"
+              cp -R /src/$repo/{Sources,Tests,Package.swift} "$repo/"
+            done
+            cp /src/dewalt-sound-server/Package.resolved dewalt-sound-server/
+            cd dewalt-sound-server
+            swift test --force-resolved-versions -j 4'
+      - name: Build and verify the Bookworm binary
+        run: PI_OUTPUT_DIR="$GITHUB_WORKSPACE/dist" dewalt-sound-server/deploy/build-pi-package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raspberry-pi-arm64
+          path: |
+            dist/server-arm64.gz
+            dist/server.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: raspberry-pi-arm64
+      - name: Publish stable server release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "$(cat server.sha256)  server-arm64.gz" | sha256sum --check
+          gh release create "$GITHUB_REF_NAME" server-arm64.gz server.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
