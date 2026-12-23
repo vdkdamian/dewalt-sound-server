@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: vdkdamian/dewalt-sound-kit
-          ref: d5bf85a60471a4ee632404c28bb07383503d4d29
+          ref: 4095bf6e7d4be6348a19da8111c814df91e2365b
           path: dewalt-sound-kit
           persist-credentials: false
       - name: Test on ARM64
