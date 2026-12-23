@@ -13,6 +13,7 @@ let package = Package(
         .executable(name: "dewalt-sound-server", targets: ["DewaltSoundServerExecutable"]),
     ],
     dependencies: [
+        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "1.0.0"),
         .package(url: "https://github.com/vapor/vapor.git", exact: "5.0.0-beta.4", traits: []),
         .package(url: "https://github.com/apple/swift-log.git", exact: "1.16.1"),
         .package(url: "https://github.com/swift-server/async-http-client.git", exact: "1.35.0"),
@@ -23,6 +24,7 @@ let package = Package(
         .target(
             name: "DewaltSoundServer",
             dependencies: [
+                .product(name: "MCP", package: "swift-sdk"),
                 .product(name: "Vapor", package: "vapor"),
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "AsyncHTTPClient", package: "async-http-client"),

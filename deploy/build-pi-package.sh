@@ -6,7 +6,12 @@ server=$(cd "$(dirname "$0")/.." && pwd)
 kit="$server/../dewalt-sound-kit"
 payload="$server/../dewalt-sound/PiInstaller/Sources/PiInstaller/ServerPayload"
 test -f "$kit/Package.swift"
-test -f "$payload/install.py"
+if [[ -n "${PI_OUTPUT_DIR:-}" ]]; then
+    payload=$PI_OUTPUT_DIR
+    mkdir -p "$payload"
+else
+    test -f "$payload/install.py"
+fi
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp/server-arm64.gz" "$tmp/server.sha256"; rmdir "$tmp"' EXIT
 

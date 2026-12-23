@@ -8,6 +8,48 @@ import VaporTesting
 
 @Suite("DeWalt Sound Server")
 struct DewaltSoundServerTests {
+    @Test("The Pi serves read-only diagnostics via the MCP Swift SDK")
+    func mcpTools() async throws {
+        let radio = MockRadioService(snapshot: .connected)
+        try await withServer(radio) { client in
+            let headers: HTTPFields = [HTTPField.Name("Host")!: "localhost:8080", .accept: "application/json, text/event-stream"]
+            let requests = [
+                (#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}"#, "serverInfo"),
+                (#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#, "connection_history"),
+                (#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"radio_status","arguments":{}}}"#, "connected"),
+                (#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"connection_history","arguments":{}}}"#, "content"),
+                (#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"set_volume","arguments":{}}}"#, "error")
+            ]
+            for (json, expected) in requests {
+                let response = try await client.post("/mcp", headers: headers, beforeSend: {
+                    $0.headers.contentType = .json
+                    $0.body = .init(string: json)
+                })
+                #expect(response.status == .ok)
+                var body = response.body
+                let data = try await body.collect() ?? Data()
+                #expect(String(decoding: data, as: UTF8.self).contains(expected))
+            }
+            let denied = try await client.post("/mcp", headers: [HTTPField.Name("Host")!: "bad.example", .origin: "https://bad.example"])
+            #expect(denied.status.code >= 400)
+            #expect(try await client.get("/mcp").status == .methodNotAllowed)
+            #expect(await radio.volumes.isEmpty)
+        }
+    }
+
+    @Test("Connection history deduplicates identical samples and bounds memory")
+    func boundedHistory() {
+        var history = LinkHistory()
+        for _ in 0..<50 {
+            history.record(.connecting)
+            history.record(.connecting)
+            history.record(.connected)
+        }
+        #expect(history.changes.count == 64)
+        #expect(history.changes.first?.state == "connecting")
+        #expect(history.changes.last?.state == "connected")
+    }
+
     @Test("Health is independent from radio connectivity")
     func healthWithoutRadio() async throws {
         let radio = MockRadioService(snapshot: .disconnected)
@@ -374,4 +416,14 @@ private extension RadioResponse {
             stateIsLive: stateIsLive, state: state, lastError: lastError
         )
     }
+}
+
+@Test("Pi Wi-Fi counters distinguish receive and transmit errors")
+func wlan0Statistics() {
+    let data = WiFiStatus.parse(wireless: "wlan0: 0000 45. -62. -256",
+                                devices: "wlan0: 100 50 2 3 0 0 0 0 120 52 4 5 0 0 0 0")
+    #expect(data.signalDBm == -62)
+    #expect(data.rxErrors == 2 && data.rxDropped == 3)
+    #expect(data.txErrors == 4 && data.txDropped == 5)
+    #expect(WiFiStatus.parse(wireless: "", devices: "").signalDBm == nil)
 }

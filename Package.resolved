@@ -1,5 +1,5 @@
 {
-  "originHash" : "257be1096fe7b1e3b6707f3b1948c90451de3f26026b7e40c0d0a37c1cdea37c",
+  "originHash" : "0b35c325b97cb9263d9d2d16b2d2ddb1f40489cfc8ae280c2dda8430baf51942",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -227,6 +227,15 @@
       }
     },
     {
+      "identity" : "swift-sdk",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/modelcontextprotocol/swift-sdk.git",
+      "state" : {
+        "revision" : "b91d1f08f156dafb5028e59f652b02a2ead029fa",
+        "version" : "1.0.0"
+      }
+    },
+    {
       "identity" : "swift-service-context",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-service-context.git",
@@ -269,6 +278,15 @@
       "state" : {
         "revision" : "88754c79b3bb298e2ff2765b092691aae8c757b1",
         "version" : "5.0.0-beta.4"
+      }
+    },
+    {
+      "identity" : "yams",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/jpsim/Yams.git",
+      "state" : {
+        "revision" : "ec58c1dfc0eed69642d2a68458449e72edcdcabf",
+        "version" : "6.4.1"
       }
     }
   ],
