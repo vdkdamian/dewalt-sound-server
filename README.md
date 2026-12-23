@@ -335,7 +335,7 @@ The kit queries Nu op de Radio for Studio Brussel and recognized VRT stations,
 and the feeds for Qmusic Belgium and Joe Belgium. It falls
 back to the station when no current play can be verified.
 
-## Raspberry Pi diagnostics over MCP
+## Diagnostics and radio control over MCP
 
 The bridge runs the [official Swift SDK](https://github.com/modelcontextprotocol/swift-sdk)
 inside the server process. Connect a Streamable HTTP client on the same trusted LAN:
@@ -345,9 +345,9 @@ codex mcp add dewalt-sound --url http://dewalt-sound.local:8080/mcp
 ```
 
 Use the Pi's actual mDNS hostname and configured port. The stateless POST endpoint
-rejects browser origins. Like the public radio status API, it is readable by
-other machines on the LAN. Keep it behind the LAN firewall. It accepts no
-commands to modify settings, run processes, pair or control a radio.
+rejects browser origins. Without a token it only offers the diagnostic tools below. Like
+the public radio status API, these are readable by other machines on the LAN. Keep it
+behind the LAN firewall.
 
 - `radio_status` reports the current link state, Bluetooth availability, desired
   state, liveness and last known error category and signal level.
@@ -360,6 +360,27 @@ commands to modify settings, run processes, pair or control a radio.
 If the endpoint is unreachable, compare the next history response with the
 outage window. Continuous Bluetooth connectivity can help isolate a client or
 LAN issue. No MCP request can reach the Pi while its network is offline.
+
+### Radio control
+
+Requests with the server's API token as a bearer token also get tools for every radio
+function in the HTTP API: discovery, connecting, pairing, power, volume, source, equalizer,
+FM, DAB and favorites. A wrong token gets a 401 response. Without a configured `API_TOKEN`
+the control tools do not exist. Commands return once they are sent. Read `radio_state` for
+the values confirmed by the radio.
+
+The iOS installer generates the token. Read it on the Pi, then pass it to the client through
+an environment variable. Traffic is plain HTTP, so use this on a trusted LAN only.
+
+```sh
+ssh -t <user>@dewalt-sound.local sudo grep API_TOKEN /etc/dewalt-sound-server
+read -rs DEWALT_SOUND_TOKEN && export DEWALT_SOUND_TOKEN
+
+codex mcp add dewalt-sound --url http://dewalt-sound.local:8080/mcp --bearer-token-env-var DEWALT_SOUND_TOKEN
+claude mcp add --transport http dewalt-sound http://dewalt-sound.local:8080/mcp --header "Authorization: Bearer $DEWALT_SOUND_TOKEN"
+```
+
+Codex reads the variable whenever it starts. Claude Code saves the header in its own configuration.
 
 ## Raspberry Pi releases
 

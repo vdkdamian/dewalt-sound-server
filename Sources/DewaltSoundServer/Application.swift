@@ -24,7 +24,7 @@ public func makeApplication(
     }
     let updates = settings.apiToken == nil ? nil : ActivityUpdates(service: service)
     app.addLifecycleHandler(RadioLifecycleHandler(service: service, autoConnect: settings.radioAutoConnect, updates: updates))
-    await registerDiagnostics(app, service: service, port: settings.port)
+    await registerMCP(app, service: service, port: settings.port, apiToken: settings.apiToken)
     registerRoutes(app, service: service, apiToken: settings.apiToken)
     app.post("radio", "activity") { request -> String in
         try requireToken(request, configuredToken: settings.apiToken)
@@ -180,7 +180,7 @@ private func command(
     }
 }
 
-private func requireToken(_ request: Request, configuredToken: String?) throws {
+func requireToken(_ request: Request, configuredToken: String?) throws {
     guard let configuredToken else { return }
     guard let provided = request.headers.bearerAuthorization?.token,
           constantTimeEqual(provided, configuredToken)
