@@ -387,8 +387,9 @@ Codex reads the variable whenever it starts. Claude Code saves the header in its
 The Raspberry Pi package workflow runs on pull requests and manual dispatch.
 It checks out the pinned kit revision, runs ARM64 tests and uploads the
 Bookworm build as an Actions artifact. Keep the kit revision in sync with Linux CI.
-A pushed stable tag (for example `v1.2.3`) also publishes `server-arm64.gz`
-and `server.sha256` to GitHub Releases after both build and tests pass.
+A stable tag (`1.2.3` or `v1.2.3`) also publishes `server-arm64.gz` and
+`server.sha256` to GitHub Releases after both build and tests pass. Push the tag or publish
+a release on github.com: an existing release gets the files added once the build is done.
 Only the publish job has write access. Publishing a tag makes its executable
 available for installation, so tag only reviewed commits.
 
