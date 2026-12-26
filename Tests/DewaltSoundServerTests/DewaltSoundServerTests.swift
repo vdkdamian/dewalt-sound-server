@@ -1,4 +1,4 @@
-import DeWaltSoundKit
+import struct DeWaltSoundKit.NowPlaying
 import Foundation
 import HTTPTypes
 import Testing
