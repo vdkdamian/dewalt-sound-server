@@ -1,3 +1,4 @@
+import struct DeWaltSoundKit.NowPlaying
 import Foundation
 import HTTPTypes
 import Testing
@@ -181,6 +182,27 @@ struct DewaltSoundServerTests {
             )
             #expect(authorized.status == .ok)
         }
+    }
+
+    @Test("Live Activity state carries volume, battery and whether favorites can be stepped")
+    func activityState() {
+        func radio(presets: Int) -> RadioResponse {
+            let base = RadioResponse.connected
+            let station = StationResponse(preset: 1, stationIndex: 4, frequencyHundredthsMHz: nil, name: " JOE ", active: true)
+            return RadioResponse(
+                connection: base.connection, configuredRadioID: nil, connectedRadio: nil, stateIsLive: true,
+                state: .init(
+                    volume: 12, source: "dab", equalizer: nil, batteryLevel: 80, isPoweredOn: true,
+                    currentFMStation: nil, currentDABStation: station, fmPresets: [],
+                    dabPresets: Array(repeating: station, count: presets), dabStations: [],
+                    modelIdentifier: nil, firmwareVersionIdentifier: nil
+                ),
+                lastError: nil
+            )
+        }
+        #expect(radio(presets: 2).broadcast
+            == NowPlaying(station: "JOE", source: "DAB", volume: 12, battery: 80, canSkip: true))
+        #expect(radio(presets: 1).broadcast?.canSkip == false)
     }
 
     @Test("Release is explicit and reconnect restores intent")

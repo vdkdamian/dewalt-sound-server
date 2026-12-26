@@ -13,15 +13,18 @@ struct ActivityRegistration: Content {
 extension RadioResponse {
     var broadcast: NowPlaying? {
         guard stateIsLive, connection.state == "connected", state.isPoweredOn != false else { return nil }
+        // Matches RadioState.nowPlaying in the kit, so the app and the server send the same state.
+        let radio = NowPlaying(station: "", source: "", volume: state.volume, battery: state.batteryLevel,
+                               canSkip: state.fmPresets.count + state.dabPresets.count > 1)
         switch state.source {
         case "fm":
             guard let fm = state.currentFMStation, let frequency = fm.frequencyHundredthsMHz else { return nil }
             let name = fm.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return NowPlaying(station: name.isEmpty ? String(format: "%.2f MHz", Double(frequency)/100) : name, source: "FM")
+            return NowPlaying(station: name.isEmpty ? String(format: "%.2f MHz", Double(frequency)/100) : name, source: "FM").with(radio: radio)
         case "dab":
             guard let dab = state.currentDABStation, let index = dab.stationIndex else { return nil }
             let name = dab.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return NowPlaying(station: name.isEmpty ? "Station \(index)" : name, source: "DAB")
+            return NowPlaying(station: name.isEmpty ? "Station \(index)" : name, source: "DAB").with(radio: radio)
         default: return nil
         }
     }
@@ -82,7 +85,7 @@ actor ActivityUpdates {
             let broadcast = await service.snapshot().broadcast
             var current: NowPlaying?
             if let broadcast {
-                current = await playlist.current(station: broadcast.station, source: broadcast.source)
+                current = await playlist.current(broadcast)
                 if await service.snapshot().broadcast != broadcast { continue }
             }
             for (token, sub) in subscribers {
