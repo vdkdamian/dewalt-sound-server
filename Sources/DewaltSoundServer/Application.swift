@@ -26,6 +26,7 @@ public func makeApplication(
     app.addLifecycleHandler(RadioLifecycleHandler(service: service, autoConnect: settings.radioAutoConnect, updates: updates))
     await registerMCP(app, service: service, port: settings.port, apiToken: settings.apiToken)
     registerRoutes(app, service: service, apiToken: settings.apiToken)
+    registerRemoteAccess(app, settings: settings)
     app.post("radio", "activity") { request -> String in
         try requireToken(request, configuredToken: settings.apiToken)
         guard let updates else { throw Abort(.serviceUnavailable, reason: "Configure API_TOKEN and APNs on the server.") }

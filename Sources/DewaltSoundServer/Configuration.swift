@@ -9,6 +9,8 @@ public struct ServerSettings: Sendable, Equatable {
     public var radioAutoConnect: Bool
     public var radioReleaseTimeoutSeconds: Int?
     public var apiToken: String?
+    /// Where paired phones are kept. Remote access is unavailable without it.
+    public var stateDirectory: String?
 
     public init(
         host: String = "127.0.0.1",
@@ -16,7 +18,8 @@ public struct ServerSettings: Sendable, Equatable {
         logLevel: Logger.Level = .info,
         radioAutoConnect: Bool = true,
         radioReleaseTimeoutSeconds: Int? = nil,
-        apiToken: String? = nil
+        apiToken: String? = nil,
+        stateDirectory: String? = nil
     ) {
         self.host = host
         self.port = port
@@ -24,6 +27,7 @@ public struct ServerSettings: Sendable, Equatable {
         self.radioAutoConnect = radioAutoConnect
         self.radioReleaseTimeoutSeconds = radioReleaseTimeoutSeconds
         self.apiToken = apiToken
+        self.stateDirectory = stateDirectory
     }
 
     public static func fromEnvironment(_ environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Self {
@@ -43,7 +47,8 @@ public struct ServerSettings: Sendable, Equatable {
             logLevel: try logLevel(environment["LOG_LEVEL"]),
             radioAutoConnect: autoConnect,
             radioReleaseTimeoutSeconds: releaseTimeout,
-            apiToken: token
+            apiToken: token,
+            stateDirectory: environment["DEWALT_SOUND_KIT_STATE_DIRECTORY"].flatMap { $0.isEmpty ? nil : $0 }
         )
     }
 
