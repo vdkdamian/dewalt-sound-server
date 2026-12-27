@@ -1,5 +1,5 @@
 {
-  "originHash" : "0b35c325b97cb9263d9d2d16b2d2ddb1f40489cfc8ae280c2dda8430baf51942",
+  "originHash" : "fd1ab2c0b9c98451a10e9a855156577e7c3126b096780b13f8274d67ee3a5edd",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -278,6 +278,15 @@
       "state" : {
         "revision" : "88754c79b3bb298e2ff2765b092691aae8c757b1",
         "version" : "5.0.0-beta.4"
+      }
+    },
+    {
+      "identity" : "websocket-kit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/vapor/websocket-kit.git",
+      "state" : {
+        "revision" : "90bbbdab3ede12c803cfbe91646f291c092517a3",
+        "version" : "2.16.2"
       }
     },
     {

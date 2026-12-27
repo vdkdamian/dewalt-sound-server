@@ -18,6 +18,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-log.git", exact: "1.16.1"),
         .package(url: "https://github.com/swift-server/async-http-client.git", exact: "1.35.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", exact: "4.5.2"),
+        .package(url: "https://github.com/vapor/websocket-kit.git", exact: "2.16.2"),
         .package(path: "../dewalt-sound-kit"),
     ],
     targets: [
@@ -29,6 +30,7 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "AsyncHTTPClient", package: "async-http-client"),
                 .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "WebSocketKit", package: "websocket-kit"),
                 .product(name: "DeWaltSoundKit", package: "dewalt-sound-kit"),
             ]
         ),

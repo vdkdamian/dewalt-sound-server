@@ -335,6 +335,50 @@ The kit queries Nu op de Radio for Studio Brussel and recognized VRT stations,
 and the feeds for Qmusic Belgium and Joe Belgium. It falls
 back to the station when no current play can be verified.
 
+## Remote access
+
+A paired phone can control the radio away from home without a VPN or an open port. The Pi keeps
+an outgoing WebSocket to a small [relay](relay), and the app sends its requests to the same relay.
+
+| POST route | Body and result |
+|---|---|
+| /remote/pair | `{"relay":"https://…","name":"iPhone","publicKey":"<base64>"}`. Adds a phone and returns its identifier, the room and the server's public key. |
+| /remote/status | Empty JSON object. Returns the paired phones and whether the relay is connected. |
+| /remote/unpair | `{"device":"<identifier>"}`. Removes a phone and returns the new status. |
+
+These routes need the API token and are not available through the relay, so pairing and removing
+happen on the home network. They return 503 without `API_TOKEN` or
+`DEWALT_SOUND_KIT_STATE_DIRECTORY`. The systemd unit sets the latter.
+
+- **Encryption:** the phone and the Pi agree on a key with X25519 while pairing. Every request and
+  answer is sealed with ChaCha20-Poly1305. The API token is never sent through the relay. There is
+  no forward secrecy: whoever obtains a phone's stored key can read traffic recorded earlier.
+- **Replay:** the Pi accepts each message once and only within 60 seconds. Phone and Pi need the
+  correct time.
+- **Scope:** only `/health`, `/radio…` and `/radios…` can be reached. MCP and pairing cannot.
+- **Removal:** the Pi forgets the key immediately. After the last phone is removed, it also
+  disconnects from the relay and uses a new room next time.
+- **What the relay sees:** IP addresses, times, message sizes, a random phone identifier and
+  whether the Pi is online. It can block or delay messages, but not read, change or invent them.
+
+Pairing uses plain HTTP, like the rest of the local API. Someone who can already read the API
+token on the home network can pair a device too. Check the list of devices in the app.
+
+### Running the relay
+
+The relay is a Cloudflare Worker with a Durable Object that sleeps between requests. It stores
+nothing and works for any number of radios. From `relay`:
+
+```sh
+npm install
+npm test
+npx wrangler login
+npm run deploy
+```
+
+Enter the printed `https://….workers.dev` address in the app under **Settings → Remote Access**.
+Anyone who knows that address can use the relay for their own radio, but not reach yours.
+
 ## Diagnostics and radio control over MCP
 
 The bridge runs the [official Swift SDK](https://github.com/modelcontextprotocol/swift-sdk)
