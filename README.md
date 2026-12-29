@@ -160,6 +160,10 @@ Call `POST /radio/reconnect` to resume automatic reconnection to the previously 
 before the timeout expires or after an indefinite release. The `unavailable` state means the
 server is waiting for that radio.
 
+While connected, the server asks the radio every 30 seconds whether it is on. `state` keeps the last known
+values after the connection is lost, so use `state.isPoweredOn` only while `stateIsLive` is true.
+`lastUpdated` tells when the radio last sent something, in seconds since 1970.
+
 Overlapping commands can return `409 Conflict`. Retry after the current command completes.
 If an iPhone cannot reach the server to request release, it may be unable to connect directly.
 
