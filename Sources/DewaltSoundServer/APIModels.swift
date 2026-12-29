@@ -65,6 +65,8 @@ public struct RadioResponse: Content, Equatable {
     public let configuredRadioID: UUID?
     public let connectedRadio: RadioSummary?
     public let stateIsLive: Bool
+    /// When the radio last sent something, in seconds since 1970.
+    public var lastUpdated: Int? = nil
     public let state: RadioDetailsResponse
     public let lastError: String?
 }

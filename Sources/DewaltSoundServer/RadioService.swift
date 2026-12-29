@@ -337,6 +337,7 @@ public final class RadioService: RadioServing {
             configuredRadioID: values.configuredID,
             connectedRadio: connected,
             stateIsLive: values.stateIsLive,
+            lastUpdated: controller.radioStateDate.map { Int($0.timeIntervalSince1970) },
             state: details,
             lastError: values.lastError
         )
