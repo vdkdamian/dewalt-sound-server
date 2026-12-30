@@ -129,6 +129,9 @@ struct DewaltSoundServerTests {
             let volume = try await client.post("/radio/volume", content: VolumeRequest(volume: 21))
             #expect(volume.status == .ok)
             #expect(await radio.volumes == [21])
+            let boost = VolumeBoostRequest(volume: 25, restoreAfterSeconds: 120)
+            #expect(try await client.post("/radio/volume/boost", content: boost).status == .ok)
+            #expect(await radio.volumes == [21, 25])
             let power = try await client.post("/radio/power", content: PowerRequest(isOn: false))
             #expect(power.status == .ok)
             #expect(await radio.powerRequests == [false])
@@ -151,6 +154,10 @@ struct DewaltSoundServerTests {
 
             let invalid = try await client.post("/radio/source", content: SourceRequest(source: "cassette"))
             #expect(invalid.status == .unprocessableContent)
+            for boost in [VolumeBoostRequest(volume: 32, restoreAfterSeconds: 120), .init(volume: 25, restoreAfterSeconds: 0)] {
+                #expect(try await client.post("/radio/volume/boost", content: boost).status == .unprocessableContent)
+            }
+            #expect(await radio.volumes.isEmpty)
         }
     }
 
@@ -171,7 +178,7 @@ struct DewaltSoundServerTests {
         settings.apiToken = "local-secret"
         try await withServer(radio, settings: settings) { client in
             #expect(try await client.get("/health").status == .ok)
-            for path in ["/radio/session", "/radio/control", "/radio/activity", "/radio/disconnect"] {
+            for path in ["/radio/session", "/radio/control", "/radio/activity", "/radio/disconnect", "/radio/volume/boost"] {
                 #expect(try await client.post(URI(string: path)).status == .unauthorized)
             }
             let session = try await client.post("/radio/session", headers: [.authorization: "Bearer local-secret"])

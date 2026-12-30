@@ -128,6 +128,7 @@ this plaintext HTTP server directly to the public internet.
 | `POST` | `/radio/authorization` | Submit the four-digit code shown by the radio |
 | `POST` | `/radio/state/refresh` | Ask the radio for its current state |
 | `POST` | `/radio/volume` | Set volume, 0–31 |
+| `POST` | `/radio/volume/boost` | Set a volume until the song ends, see [Volume boost](#volume-boost) |
 | `POST` | `/radio/power` | Set power with `{"isOn":true}` or `{"isOn":false}` |
 | `POST` | `/radio/source` | Set `fm`, `dab`, `am`, `auxiliary`, `bluetooth`, or `off` |
 | `POST` | `/radio/equalizer` | Set bass, middle, and treble, each 0–8 |
@@ -166,6 +167,19 @@ values after the connection is lost, so use `state.isPoweredOn` only while `stat
 
 Overlapping commands can return `409 Conflict`. Retry after the current command completes.
 If an iPhone cannot reach the server to request release, it may be unable to connect directly.
+
+## Volume boost
+
+`POST /radio/volume/boost` with `{"volume":25,"restoreAfterSeconds":120}` sets a volume and later returns to
+the volume from before the boost. The Pi does this itself, so the phone does not have to stay awake.
+
+- The volume returns when the current song ends, or earlier when the station feed reports a newer song or
+  another station is selected. The feed is read every 15 seconds and can differ from what you hear.
+- `restoreAfterSeconds` (1–3600) counts when the song or its length is unknown.
+- A second boost starts over but still returns to the original volume.
+- Another volume, set through the API or on the radio itself, ends the boost and stays.
+- If the radio is off or out of reach at that moment, the volume returns once it is back.
+- The boost is kept in memory. Restarting the server during a boost leaves the volume as it is.
 
 ## In-process events
 
