@@ -345,10 +345,15 @@ Use `production` for TestFlight and App Store builds. The topic uses the
 app identifier `com.novem.DeWaltSound`. If you change it, also update the
 topic in ActivityUpdates.swift. The Pi needs the correct time and outbound
 HTTPS access to APNs and the broadcaster feeds. Keep the LAN endpoint private.
-The server stores up to 16 ActivityKit tokens in memory for up to eight hours.
-It checks the shared radio every 15 seconds only while subscribed, sends
-changes and periodic refreshes at low priority, and ends activities on loss
-of FM/DAB playback. Apple may delay delivery. A restart clears subscriptions.
+The server stores up to 16 ActivityKit tokens for up to eight hours, also across
+a restart when the state directory is set. While subscribed, it checks the shared
+radio every two seconds. A new song, station or volume is sent at high priority.
+The battery level and a refresh every three minutes are sent at low priority, which
+Apple may delay. An activity ends when the radio is turned off, released or set to a
+source other than FM or DAB, and two minutes after the connection to the radio is lost.
+If updates do not arrive, look for `Live Activity` in the service log:
+`BadDeviceToken` usually means that `APNS_ENVIRONMENT` does not match the app build,
+and `InvalidProviderToken` that the key, `APNS_KEY_ID` and `APNS_TEAM_ID` do not belong together.
 The kit queries Nu op de Radio for Studio Brussel and recognized VRT stations,
 and the feeds for Qmusic Belgium and Joe Belgium. It falls
 back to the station when no current play can be verified.
