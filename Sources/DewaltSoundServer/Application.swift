@@ -22,14 +22,18 @@ public func makeApplication(
     } else {
         service = await RadioService(defaultReleaseTimeoutSeconds: settings.radioReleaseTimeoutSeconds)
     }
-    let updates = settings.apiToken == nil ? nil : ActivityUpdates(service: service)
+    let push = settings.apiToken == nil ? nil : ActivityPushService()
+    let updates = push.map { push in
+        ActivityUpdates(service: service, directory: settings.stateDirectory) { try await push.deliver($0) }
+    }
     app.addLifecycleHandler(RadioLifecycleHandler(service: service, autoConnect: settings.radioAutoConnect, updates: updates))
     await registerMCP(app, service: service, port: settings.port, apiToken: settings.apiToken)
     registerRoutes(app, service: service, apiToken: settings.apiToken)
     registerRemoteAccess(app, settings: settings)
     app.post("radio", "activity") { request -> String in
         try requireToken(request, configuredToken: settings.apiToken)
-        guard let updates else { throw Abort(.serviceUnavailable, reason: "Configure API_TOKEN and APNs on the server.") }
+        guard let updates else { throw Abort(.serviceUnavailable, reason: settings.apiToken == nil
+            ? "Configure API_TOKEN on the server." : "Configure the Apple push key (APNs) on the server.") }
         try await updates.register(request.content.decode(ActivityRegistration.self))
         return "ok"
     }
@@ -47,6 +51,7 @@ private struct RadioLifecycleHandler: LifecycleHandler {
 
     func didBoot(_ application: Application) async throws {
         await service.start(autoConnect: autoConnect)
+        await updates?.start()
         Logger.current.info("Radio service initialized; Bluetooth connection continues in the background")
     }
 

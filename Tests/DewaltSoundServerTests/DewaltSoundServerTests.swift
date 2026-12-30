@@ -353,6 +353,8 @@ private func withServer(
 }
 
 private actor MockRadioService: RadioServing {
+    func show(_ snapshot: RadioResponse) { value = snapshot }
+
     private var value: RadioResponse
     private var commandError: RadioServiceError?
     private var connectionGate: CheckedContinuation<Void, Never>?
@@ -494,4 +496,131 @@ func wlan0Statistics() {
     #expect(data.rxErrors == 2 && data.rxDropped == 3)
     #expect(data.txErrors == 4 && data.txDropped == 5)
     #expect(WiFiStatus.parse(wireless: "", devices: "").signalDBm == nil)
+}
+
+@Suite("Live Activity updates")
+struct ActivityUpdatesTests {
+    private actor Outbox {
+        private(set) var sent: [ActivityPush] = []
+        private var status: UInt = 200
+        func deliver(_ push: ActivityPush) -> UInt { sent.append(push); return status }
+        func answer(_ status: UInt) { self.status = status }
+
+        func wait(for count: Int) async throws -> [ActivityPush] {
+            for _ in 0..<500 where sent.count < count { try await Task.sleep(for: .milliseconds(10)) }
+            try #require(sent.count >= count)
+            return sent
+        }
+    }
+
+    private static let token = String(repeating: "ab", count: 32)
+
+    private static func radio(volume: Int = 12, battery: Int = 80, source: String = "fm", isOn: Bool = true,
+                              state: String = "connected", desired: String = "connected") -> RadioResponse {
+        // A station without a playlist, so the tests need no network.
+        let station = StationResponse(preset: 1, stationIndex: nil, frequencyHundredthsMHz: 9000, name: "Test", active: true)
+        return RadioResponse(
+            connection: .init(state: state, message: nil, desiredState: desired, releaseUntil: nil,
+                              bluetoothAvailability: "poweredOn"),
+            configuredRadioID: nil, connectedRadio: nil, stateIsLive: state == "connected",
+            state: .init(
+                volume: volume, source: source, equalizer: nil, batteryLevel: battery, isPoweredOn: isOn,
+                currentFMStation: station, currentDABStation: nil, fmPresets: [], dabPresets: [], dabStations: [],
+                modelIdentifier: nil, firmwareVersionIdentifier: nil
+            ),
+            lastError: nil
+        )
+    }
+
+    private func updates(_ radio: MockRadioService, _ outbox: Outbox, directory: String? = nil,
+                         grace: TimeInterval = 120) -> ActivityUpdates {
+        ActivityUpdates(service: radio, directory: directory, interval: .milliseconds(20), grace: grace) {
+            await outbox.deliver($0)
+        }
+    }
+
+    @Test("A new volume is urgent, a battery level is not, and nothing is sent twice")
+    func changes() async throws {
+        let radio = MockRadioService(snapshot: Self.radio())
+        let outbox = Outbox()
+        let updates = updates(radio, outbox)
+        try await updates.register(.init(token: Self.token, remove: false))
+        #expect(try await outbox.wait(for: 1)[0].state.volume == 12)
+        await radio.show(Self.radio(volume: 14))
+        let volume = try await outbox.wait(for: 2)[1]
+        #expect(volume.state.volume == 14 && volume.urgent && !volume.ending)
+        await radio.show(Self.radio(volume: 14, battery: 79))
+        let battery = try await outbox.wait(for: 3)[2]
+        #expect(battery.state.battery == 79 && !battery.urgent)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await outbox.sent.count == 3)
+        await updates.stop()
+    }
+
+    @Test("A dropped connection keeps the activity for a while")
+    func droppedConnection() async throws {
+        let radio = MockRadioService(snapshot: Self.radio())
+        let outbox = Outbox()
+        let updates = updates(radio, outbox)
+        try await updates.register(.init(token: Self.token, remove: false))
+        _ = try await outbox.wait(for: 1)
+        await radio.show(Self.radio(state: "connecting"))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await outbox.sent.count == 1)
+        await radio.show(Self.radio(volume: 9))
+        #expect(try await outbox.wait(for: 2)[1].state.volume == 9)
+        await updates.stop()
+    }
+
+    @Test("The activity ends when the radio stops or stays away", arguments: [
+        (Self.radio(isOn: false), 120.0), (Self.radio(source: "aux"), 120.0),
+        (Self.radio(state: "disconnected", desired: "released"), 120.0), (Self.radio(state: "connecting"), 0.1)
+    ])
+    func ending(_ next: RadioResponse, grace: TimeInterval) async throws {
+        let radio = MockRadioService(snapshot: Self.radio())
+        let outbox = Outbox()
+        let updates = updates(radio, outbox, grace: grace)
+        try await updates.register(.init(token: Self.token, remove: false))
+        _ = try await outbox.wait(for: 1)
+        await radio.show(next)
+        #expect(try await outbox.wait(for: 2)[1].ending)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await outbox.sent.count == 2)
+    }
+
+    @Test("A registration survives a restart until it is removed")
+    func restart() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let radio = MockRadioService(snapshot: Self.radio())
+        let first = updates(radio, Outbox(), directory: directory.path)
+        try await first.register(.init(token: Self.token, remove: false))
+        await first.stop()
+
+        let outbox = Outbox()
+        let second = updates(radio, outbox, directory: directory.path)
+        await second.start()
+        #expect(try await outbox.wait(for: 1)[0].token == Self.token)
+        try await second.register(.init(token: Self.token, remove: true))
+        await second.stop()
+
+        let last = Outbox()
+        let third = updates(radio, last, directory: directory.path)
+        await third.start()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await last.sent.isEmpty)
+    }
+
+    @Test("A refusal by Apple is not repeated every round")
+    func refusal() async throws {
+        let outbox = Outbox()
+        await outbox.answer(403)
+        let updates = updates(MockRadioService(snapshot: Self.radio()), outbox)
+        try await updates.register(.init(token: Self.token, remove: false))
+        _ = try await outbox.wait(for: 1)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await outbox.sent.count == 1)
+        await updates.stop()
+    }
 }
