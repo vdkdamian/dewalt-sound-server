@@ -98,6 +98,13 @@ actor ActivityUpdates {
         }
     }
 
+    /// Returns nil without a push key from Apple.
+    init?(service: any RadioServing, environment: [String: String] = ProcessInfo.processInfo.environment) {
+        guard let push = ActivityPushService(environment: environment) else { return nil }
+        let directory = environment["DEWALT_SOUND_KIT_STATE_DIRECTORY"].flatMap { $0.isEmpty ? nil : $0 }
+        self.init(service: service, directory: directory) { try await push.deliver($0) }
+    }
+
     func start() {
         if loop == nil, !subscribers.isEmpty { loop = Task { await run() } }
     }

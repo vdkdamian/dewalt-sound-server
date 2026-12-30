@@ -22,10 +22,7 @@ public func makeApplication(
     } else {
         service = await RadioService(defaultReleaseTimeoutSeconds: settings.radioReleaseTimeoutSeconds)
     }
-    let push = settings.apiToken == nil ? nil : ActivityPushService()
-    let updates = push.map { push in
-        ActivityUpdates(service: service, directory: settings.stateDirectory) { try await push.deliver($0) }
-    }
+    let updates = settings.apiToken == nil ? nil : ActivityUpdates(service: service)
     app.addLifecycleHandler(RadioLifecycleHandler(service: service, autoConnect: settings.radioAutoConnect, updates: updates))
     await registerMCP(app, service: service, port: settings.port, apiToken: settings.apiToken)
     registerRoutes(app, service: service, apiToken: settings.apiToken)
