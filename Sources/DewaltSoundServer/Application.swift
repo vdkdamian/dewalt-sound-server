@@ -23,9 +23,11 @@ public func makeApplication(
         service = await RadioService(defaultReleaseTimeoutSeconds: settings.radioReleaseTimeoutSeconds)
     }
     let updates = settings.apiToken == nil ? nil : ActivityUpdates(service: service)
-    app.addLifecycleHandler(RadioLifecycleHandler(service: service, autoConnect: settings.radioAutoConnect, updates: updates))
+    let boost = VolumeBoost(service: service)
+    app.addLifecycleHandler(RadioLifecycleHandler(service: service, autoConnect: settings.radioAutoConnect,
+                                                  updates: updates, boost: boost))
     await registerMCP(app, service: service, port: settings.port, apiToken: settings.apiToken)
-    registerRoutes(app, service: service, apiToken: settings.apiToken)
+    registerRoutes(app, service: service, boost: boost, apiToken: settings.apiToken)
     registerRemoteAccess(app, settings: settings)
     app.post("radio", "activity") { request -> String in
         try requireToken(request, configuredToken: settings.apiToken)
@@ -44,6 +46,7 @@ private struct RadioLifecycleHandler: LifecycleHandler {
     let service: any RadioServing
     let autoConnect: Bool
     let updates: ActivityUpdates?
+    let boost: VolumeBoost
 
     func didBoot(_ application: Application) async throws {
         await service.start(autoConnect: autoConnect)
@@ -52,12 +55,13 @@ private struct RadioLifecycleHandler: LifecycleHandler {
 
     func shutdown(_ application: Application) async {
         await updates?.stop()
+        await boost.cancel()
         await service.shutdown()
         Logger.current.info("Radio service stopped")
     }
 }
 
-private func registerRoutes(_ app: Application, service: any RadioServing, apiToken: String?) {
+private func registerRoutes(_ app: Application, service: any RadioServing, boost: VolumeBoost, apiToken: String?) {
     app.get("health") { _ -> HealthResponse in
         let snapshot = await service.snapshot()
         return HealthResponse(status: "ok", radioConnected: snapshot.connection.state == "connected")
@@ -115,7 +119,23 @@ private func registerRoutes(_ app: Application, service: any RadioServing, apiTo
         guard (0...31).contains(body.volume) else {
             throw Abort(.unprocessableContent, reason: "Volume must be between 0 and 31.")
         }
-        return try await command(service) { try await service.setVolume(body.volume) }
+        return try await command(service) {
+            try await service.setVolume(body.volume)
+            await boost.cancel()
+        }
+    }
+    app.post("radio", "volume", "boost") { request -> CommandResponse in
+        try requireToken(request, configuredToken: apiToken)
+        let body = try await request.content.decode(VolumeBoostRequest.self)
+        guard (0...31).contains(body.volume) else {
+            throw Abort(.unprocessableContent, reason: "Volume must be between 0 and 31.")
+        }
+        guard (1...3600).contains(body.restoreAfterSeconds) else {
+            throw Abort(.unprocessableContent, reason: "The time to restore the volume must be between 1 and 3600 seconds.")
+        }
+        return try await command(service) {
+            try await boost.start(volume: body.volume, restoreAfter: TimeInterval(body.restoreAfterSeconds))
+        }
     }
     app.post("radio", "power") { request -> CommandResponse in
         try requireToken(request, configuredToken: apiToken)
